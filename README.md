@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/logo.png" width="160" alt="Terminal"></p>
 
+<p align="center"><img src="docs/preview-browser.png" width="720" alt="介面預覽"></p>
+
 # Terminal
 
 **下載安裝：** [Terminal_x64-setup.exe](https://github.com/ctliwork/Terminal/releases/latest/download/Terminal_x64-setup.exe)（Windows 10／11，64 位元）
