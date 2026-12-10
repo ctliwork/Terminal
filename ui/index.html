@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terminal</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="vendor/xterm/addon-fit.js"></script>
+  <script src="vendor/xterm/addon-search.js"></script>
+  <script src="vendor/xterm/addon-web-links.js"></script>
+  <script src="vendor/xterm/addon-unicode11.js"></script>
+  <script src="vendor/xterm/addon-webgl.js"></script>
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="side-head">
+        <span class="side-title">檔案</span>
+        <button class="icon" id="side-places" title="位置">⌂</button>
+        <button class="icon" id="side-up" title="上一層">↑</button>
+        <button class="icon" id="side-follow" title="跟隨目前終端機的資料夾">⇆</button>
+        <button class="icon" id="side-hidden" title="顯示隱藏的項目">◐</button>
+        <button class="icon" id="side-refresh" title="重新整理">⟳</button>
+      </div>
+      <div id="side-path" title=""></div>
+      <div id="tree" tabindex="0" role="tree"></div>
+    </aside>
+    <div id="side-resizer" title="拖曳調整寬度"></div>
+    <main>
+      <div id="tabbar">
+        <button class="icon" id="toggle-side" title="檔案總覽（Ctrl+Shift+E）">☰</button>
+        <div id="tabs" role="tablist"></div>
+        <button class="icon" id="new-tab" title="新分頁（Ctrl+Shift+T）">＋</button>
+        <button class="icon" id="new-tab-menu" title="選擇 Shell">⌄</button>
+        <div class="spacer"></div>
+        <button class="icon" id="open-settings" title="設定（Ctrl+,）">⚙</button>
+      </div>
+      <div id="panes"></div>
+      <div id="searchbar" hidden>
+        <input id="search-input" placeholder="搜尋" spellcheck="false">
+        <span id="search-count"></span>
+        <label title="大小寫須相符"><input type="checkbox" id="search-case">Aa</label>
+        <label title="全字拼寫須相符"><input type="checkbox" id="search-word">ab</label>
+        <label title="規則運算式"><input type="checkbox" id="search-regex">.*</label>
+        <button class="icon" id="search-prev" title="上一個（Shift+Enter）">↑</button>
+        <button class="icon" id="search-next" title="下一個（Enter）">↓</button>
+        <button class="icon" id="search-close" title="關閉（Esc）">✕</button>
+      </div>
+    </main>
+  </div>
+
+  <div id="menu" class="menu" hidden></div>
+  <div id="drag-ghost" hidden></div>
+  <div id="toast" hidden></div>
+
+  <div id="settings" class="overlay" hidden>
+    <div class="dialog" role="dialog" aria-labelledby="settings-title">
+      <header>
+        <h2 id="settings-title">設定</h2>
+        <button class="icon" id="settings-close" title="關閉（Esc）">✕</button>
+      </header>
+      <nav id="settings-nav">
+        <button data-page="font" class="on">字型</button>
+        <button data-page="look">外觀</button>
+        <button data-page="shell">Shell 與啟動</button>
+        <button data-page="behaviour">操作</button>
+        <button data-page="keys">快捷鍵</button>
+        <button data-page="about">關於與更新</button>
+      </nav>
+      <div class="pages">
+        <section data-page="font" class="on">
+          <div id="font-preview" class="font-preview">PS C:\Users&gt; echo "Hello 你好 0O1lI {}[]()=&gt; != ==="</div>
+          <label class="row">字型
+            <select id="s-fontFamily"></select>
+          </label>
+          <label class="row check"><input type="checkbox" id="s-allFonts">列出所有字型（不只等寬字型）</label>
+          <label class="row">自訂字型（可填多個，以逗號分隔）
+            <input id="s-fontCustom" placeholder="例如：JetBrains Mono, Cascadia Code" spellcheck="false">
+          </label>
+          <label class="row">中文字型（顯示中日韓文字用）
+            <select id="s-cjkFont"></select>
+          </label>
+          <label class="row">字體大小 <output for="s-fontSize"></output>
+            <input type="range" id="s-fontSize" min="8" max="36" step="1">
+          </label>
+          <label class="row">行高 <output for="s-lineHeight"></output>
+            <input type="range" id="s-lineHeight" min="1" max="2" step="0.05">
+          </label>
+          <label class="row">字距 <output for="s-letterSpacing"></output>
+            <input type="range" id="s-letterSpacing" min="-2" max="5" step="0.5">
+          </label>
+          <label class="row">字重
+            <select id="s-fontWeight">
+              <option value="300">細</option><option value="normal">一般</option><option value="500">中等</option><option value="600">半粗</option><option value="bold">粗</option>
+            </select>
+          </label>
+          <label class="row">粗體字重
+            <select id="s-fontWeightBold">
+              <option value="normal">一般</option><option value="600">半粗</option><option value="bold">粗</option><option value="800">特粗</option>
+            </select>
+          </label>
+          <label class="row">介面字體大小 <output for="s-uiScale"></output>
+            <input type="range" id="s-uiScale" min="80" max="160" step="5">
+          </label>
+        </section>
+        <section data-page="look">
+          <label class="row">配色
+            <select id="s-scheme"></select>
+          </label>
+          <label class="row">游標樣式
+            <select id="s-cursorStyle">
+              <option value="bar">直線</option><option value="block">方塊</option><option value="underline">底線</option>
+            </select>
+          </label>
+          <label class="row check"><input type="checkbox" id="s-cursorBlink">游標閃爍</label>
+          <label class="row">內距 <output for="s-padding"></output>
+            <input type="range" id="s-padding" min="0" max="24" step="2">
+          </label>
+          <label class="row check"><input type="checkbox" id="s-gpu">使用 GPU 繪製（WebGL，速度較快）</label>
+        </section>
+        <section data-page="shell">
+          <label class="row">預設 Shell
+            <select id="s-profile"></select>
+          </label>
+          <label class="row">新分頁的資料夾
+            <select id="s-newTabDir">
+              <option value="current">目前終端機的資料夾</option>
+              <option value="home">家目錄</option>
+              <option value="custom">指定資料夾</option>
+            </select>
+          </label>
+          <label class="row">指定資料夾
+            <input id="s-customDir" placeholder="例如：D:\Projects" spellcheck="false">
+          </label>
+          <label class="row">捲動緩衝（行）
+            <input type="number" id="s-scrollback" min="500" max="200000" step="500">
+          </label>
+        </section>
+        <section data-page="behaviour">
+          <label class="row check"><input type="checkbox" id="s-copyOnSelect">選取文字時自動拷貝</label>
+          <label class="row">滑鼠右鍵
+            <select id="s-rightClick">
+              <option value="copypaste">有選取時拷貝，否則貼上（同 Windows Terminal）</option>
+              <option value="menu">顯示選單</option>
+            </select>
+          </label>
+          <label class="row check"><input type="checkbox" id="s-confirmClose">關閉多個分頁前先確認</label>
+          <label class="row check"><input type="checkbox" id="s-sidebar">顯示左側檔案總覽</label>
+          <label class="row check"><input type="checkbox" id="s-follow">檔案總覽跟隨目前終端機的資料夾</label>
+          <label class="row check"><input type="checkbox" id="s-autoUpdate">啟動時自動檢查更新</label>
+          <button id="s-reset" class="danger">重設所有設定</button>
+        </section>
+        <section data-page="keys">
+          <table class="keys">
+            <tr><td>新分頁</td><td>Ctrl+Shift+T</td></tr>
+            <tr><td>關閉窗格／分頁</td><td>Ctrl+Shift+W</td></tr>
+            <tr><td>下一個／上一個分頁</td><td>Ctrl+Tab／Ctrl+Shift+Tab</td></tr>
+            <tr><td>切換到第 N 個分頁</td><td>Ctrl+Alt+1～9</td></tr>
+            <tr><td>向右分割</td><td>Alt+Shift+＋</td></tr>
+            <tr><td>向下分割</td><td>Alt+Shift+－</td></tr>
+            <tr><td>移到其他窗格</td><td>Alt+方向鍵</td></tr>
+            <tr><td>搜尋</td><td>Ctrl+Shift+F</td></tr>
+            <tr><td>拷貝</td><td>Ctrl+C（有選取時）／Ctrl+Shift+C</td></tr>
+            <tr><td>貼上</td><td>Ctrl+V／Ctrl+Shift+V／右鍵</td></tr>
+            <tr><td>放大／縮小／重設字體</td><td>Ctrl+＝／Ctrl+－／Ctrl+0、Ctrl+滾輪</td></tr>
+            <tr><td>清除畫面</td><td>Ctrl+Shift+K</td></tr>
+            <tr><td>檔案總覽</td><td>Ctrl+Shift+E</td></tr>
+            <tr><td>設定</td><td>Ctrl+,</td></tr>
+            <tr><td>捲動</td><td>Shift+PageUp／PageDown</td></tr>
+          </table>
+        </section>
+        <section data-page="about">
+          <p><b>Terminal</b> <span id="about-version"></span></p>
+          <p class="muted">Rust（Tauri 2）＋ xterm.js。Shell 在 Windows 虛擬主控台（ConPTY）中執行。</p>
+          <button id="check-update">檢查更新…</button>
+          <p id="update-status" class="muted"></p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

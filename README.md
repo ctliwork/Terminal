@@ -1,0 +1,68 @@
+<p align="center"><img src="docs/logo.png" width="160" alt="Terminal"></p>
+
+# Terminal
+
+**下載安裝：** [Terminal_x64-setup.exe](https://github.com/ctliwork/Terminal/releases/latest/download/Terminal_x64-setup.exe)（Windows 10／11，64 位元）
+裝好之後有新版本會自動提示，按「更新並重新啟動」即可。
+
+用 Rust 寫的 Windows 終端機：左側有檔案總覽，右側是分頁與可分割的終端機窗格。
+後端是 Rust（Tauri 2），Shell 在 Windows 的虛擬主控台（ConPTY）中執行，畫面用 xterm.js 繪製。
+
+## 功能
+
+- **左側檔案總覽**：樹狀展開資料夾；預設跟著目前終端機的資料夾走（PowerShell、命令提示字元打 `cd` 後自動切換）
+  - 按兩下資料夾：在終端機 `cd` 過去；按兩下檔案：用預設程式開啟
+  - 把檔案或資料夾拖到終端機：貼上路徑（自動加引號；WSL 轉成 `/mnt/c/...`、Git Bash 轉成 `/c/...`）
+  - 右鍵：在新分頁開啟、在分割窗格開啟、貼上路徑、拷貝路徑、在檔案總管中顯示、設為根目錄
+  - 上一層、常用位置與磁碟機、顯示隱藏檔、拖曳邊線調整寬度、Ctrl+Shift+E 開關
+- **分頁**：Ctrl+Shift+T 新分頁、▾ 選 Shell、拖曳排序、中鍵關閉、右鍵複製分頁
+- **分割窗格**：Alt+Shift+＋ 向右、Alt+Shift+－ 向下、Alt+方向鍵切換、拖曳分隔線調整
+- **Shell**：自動偵測 PowerShell 7、Windows PowerShell、命令提示字元、WSL、Git Bash
+- **搜尋**（Ctrl+Shift+F）：大小寫、全字、規則運算式，標出所有結果
+- **拷貝貼上**同 Windows Terminal：Ctrl+C 有選取時拷貝、Ctrl+V 貼上、右鍵拷貝／貼上（可改成右鍵選單）、可設定選取即拷貝
+- 網址可直接點開、Unicode 11 寬字元（中文、emoji 對齊）、GPU（WebGL）繪製、捲動緩衝可調
+- **字型設定**（Ctrl+,）：從系統已安裝的等寬字型挑選（也可列出全部字型）、自訂字型清單、中文字型、字體大小、行高、字距、字重、粗體字重、介面大小，即時預覽
+- 配色：Campbell、Campbell PowerShell、One Half Dark／Light、Solarized Dark／Light、Tango Dark、Dracula、Nord
+- Ctrl+＝／－／0 或 Ctrl+滾輪縮放
+- 檔案總管右鍵「在 Terminal 中開啟」（安裝時加入，解除安裝時移除）；`Terminal.exe --dir=D:\Projects`
+- 再次啟動時開在已開啟的視窗的新分頁
+
+## 開發
+
+需要 Node 22 和 Rust（stable）。
+
+```bash
+npm install
+npm run dev      # 開發模式
+npm test         # Rust 單元測試
+npm run build    # 產生安裝檔：src-tauri/target/release/bundle/nsis/*.exe
+```
+
+介面也可以直接用瀏覽器打開 `ui/index.html` 試看（沒有 Rust 後端時會用內建的模擬 Shell 與檔案）。
+
+| 部分 | 位置 |
+|---|---|
+| 介面（分頁、窗格、檔案總覽、設定、更新提示） | `ui/app.js`、`ui/styles.css`、`ui/index.html` |
+| 終端機工作階段（ConPTY、Shell 偵測、目前資料夾回報） | `src-tauri/src/pty.rs` |
+| 檔案總覽與字型清單 | `src-tauri/src/files.rs` |
+| Tauri 指令、單一執行個體、自動更新 | `src-tauri/src/lib.rs` |
+| 安裝程式（檔案總管右鍵選單） | `src-tauri/windows/hooks.nsh` |
+| 圖示 | `scripts/make-icon.py` → `npx tauri icon` |
+
+## 發布與自動更新
+
+跟 Winfinder 相同的做法：
+
+1. GitHub 的 **Actions → Release → Run workflow**（可填更新說明）
+2. 版本自動設為 `0.1.<執行編號>`，先在 Windows 上跑 Rust 測試
+3. 打包 NSIS 安裝檔，用更新私鑰簽章，發布成 GitHub Release，附上 `latest.json`
+4. 另外上傳固定檔名的 `Terminal_x64-setup.exe`，讓上面的下載連結永遠指向最新版
+
+已安裝的 App 啟動後幾秒會讀 `releases/latest/download/latest.json`，有新版就在右下角提示；也可以在「設定 → 關於與更新」手動檢查。下載的更新會用 `tauri.conf.json` 裡的公鑰驗證簽章。
+
+**一次性設定：**
+
+- repo 的 Settings → Secrets and variables → Actions 加上 `TAURI_SIGNING_PRIVATE_KEY`。目前的公鑰與 Winfinder 相同，所以放 Winfinder 用的同一把私鑰即可（若想用新的一把：`npx tauri signer generate`，再把公鑰換進 `src-tauri/tauri.conf.json`；有密碼的話另加 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）
+- 自動更新要能匿名下載 Release，所以這個 repo 要是公開的（或把 `tauri.conf.json` 的 `endpoints` 指向公開的位置）
+
+CI（`.github/workflows/ci.yml`）在每次推送時於 Windows 與 Linux 跑測試，並把 Windows 安裝檔存成 artifact 供試裝。

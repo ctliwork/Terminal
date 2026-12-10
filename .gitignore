@@ -1,0 +1,4 @@
+node_modules/
+dist/
+updater-check/
+*-setup.exe

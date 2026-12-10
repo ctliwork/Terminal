@@ -1,0 +1,10 @@
+# Terminal
+
+Rust (Tauri 2) terminal for Windows with a file sidebar. Read README.md first.
+
+- `src-tauri/src/pty.rs`: shells in ConPTY; PowerShell/cmd report their folder with OSC 9;9 so the sidebar follows `cd`.
+- `ui/app.js`: one file, no build step; xterm.js and addons are vendored in `ui/vendor/xterm` (6.0.0).
+  Opening `ui/index.html` in a browser uses the built-in mock backend (bottom of app.js) for quick UI checks.
+- Tests: `cd src-tauri && cargo test` (also runs a real shell in a pty).
+- Releases: run `.github/workflows/release.yml` manually; it needs the `TAURI_SIGNING_PRIVATE_KEY` secret.
+- UI text is Traditional Chinese (Taiwan).

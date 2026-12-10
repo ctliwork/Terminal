@@ -1,0 +1,76 @@
+name: Release
+
+# Manual only: Actions → Release → Run workflow. Code pushes don't publish.
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "更新說明（顯示在 App 的更新提示裡）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: terminal-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pick version and tag
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: node .github/scripts/prepare-release.mjs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - name: Rust tests on Windows
+        working-directory: src-tauri
+        run: cargo test
+      - name: Build, sign and publish
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseCommitish: ${{ github.sha }}
+          tagName: ${{ steps.prepare.outputs.tag }}
+          releaseName: Terminal v${{ steps.prepare.outputs.version }}
+          releaseBody: ${{ steps.prepare.outputs.notes }}
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+      - name: Add stable-name installer and verify updater
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp src-tauri/target/release/bundle/nsis/*.exe Terminal_x64-setup.exe
+          gh release upload "$TAG" Terminal_x64-setup.exe --clobber
+          gh release download "$TAG" --pattern latest.json --dir updater-check --clobber
+          node .github/scripts/verify-release.mjs
+      - name: Keep built bundles if publishing fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundles-${{ steps.prepare.outputs.version || github.run_number }}
+          path: src-tauri/target/release/bundle/
+          if-no-files-found: ignore

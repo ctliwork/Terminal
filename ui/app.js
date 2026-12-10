@@ -1,0 +1,1176 @@
+'use strict';
+// The whole window: tabs of terminal panes (split as you like), the file
+// sidebar on the left, search, settings and updates. The shells run in Rust
+// (src-tauri/src/pty.rs); xterm.js draws them.
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  // ---------- backend ----------
+  const T = window.__TAURI__;
+  const backend = T ? { invoke: T.core.invoke, listen: T.event.listen } : mockBackend();
+  const invoke = (cmd, args) => backend.invoke(cmd, args);
+  const listen = (name, cb) => backend.listen(name, cb);
+  const appWindow = T?.window?.getCurrentWindow?.();
+  let isWin = /Windows/.test(navigator.userAgent);
+  let info = { version: '', os: isWin ? 'windows' : 'linux', windows_build: 0 };
+
+  // ---------- settings ----------
+  const DEFAULTS = {
+    fontFamily: 'Cascadia Mono', fontCustom: '', allFonts: false, cjkFont: '', fontSize: 14, lineHeight: 1.2, letterSpacing: 0,
+    fontWeight: 'normal', fontWeightBold: 'bold', uiScale: 100,
+    scheme: 'campbell', cursorStyle: 'bar', cursorBlink: true, padding: 6, gpu: true,
+    profile: '', newTabDir: 'current', customDir: '', scrollback: 10000,
+    copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
+    sideWidth: 240,
+  };
+  const KEY = 'rterm.settings.v1';
+  let settings = { ...DEFAULTS };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch {}
+  const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
+  let zoom = 0; // Ctrl+= / Ctrl+-, for this window only
+
+  // Colour schemes (the usual ones in Windows Terminal and elsewhere).
+  const SCHEMES = {
+    campbell: { name: 'Campbell', background: '#0C0C0C', foreground: '#CCCCCC', cursor: '#FFFFFF', selectionBackground: '#FFFFFF40',
+      black: '#0C0C0C', red: '#C50F1F', green: '#13A10E', yellow: '#C19C00', blue: '#0037DA', magenta: '#881798', cyan: '#3A96DD', white: '#CCCCCC',
+      brightBlack: '#767676', brightRed: '#E74856', brightGreen: '#16C60C', brightYellow: '#F9F1A5', brightBlue: '#3B78FF', brightMagenta: '#B4009E', brightCyan: '#61D6D6', brightWhite: '#F2F2F2' },
+    campbellPs: { name: 'Campbell PowerShell', background: '#012456', foreground: '#CCCCCC', cursor: '#FFFFFF', selectionBackground: '#FFFFFF40',
+      black: '#0C0C0C', red: '#C50F1F', green: '#13A10E', yellow: '#C19C00', blue: '#0037DA', magenta: '#881798', cyan: '#3A96DD', white: '#CCCCCC',
+      brightBlack: '#767676', brightRed: '#E74856', brightGreen: '#16C60C', brightYellow: '#F9F1A5', brightBlue: '#3B78FF', brightMagenta: '#B4009E', brightCyan: '#61D6D6', brightWhite: '#F2F2F2' },
+    oneHalfDark: { name: 'One Half Dark', background: '#282C34', foreground: '#DCDFE4', cursor: '#A3B3CC', selectionBackground: '#FFFFFF33',
+      black: '#282C34', red: '#E06C75', green: '#98C379', yellow: '#E5C07B', blue: '#61AFEF', magenta: '#C678DD', cyan: '#56B6C2', white: '#DCDFE4',
+      brightBlack: '#5A6374', brightRed: '#E06C75', brightGreen: '#98C379', brightYellow: '#E5C07B', brightBlue: '#61AFEF', brightMagenta: '#C678DD', brightCyan: '#56B6C2', brightWhite: '#DCDFE4' },
+    oneHalfLight: { name: 'One Half Light', light: true, background: '#FAFAFA', foreground: '#383A42', cursor: '#4F525D', selectionBackground: '#00000026',
+      black: '#383A42', red: '#E45649', green: '#50A14F', yellow: '#C18301', blue: '#0184BC', magenta: '#A626A4', cyan: '#0997B3', white: '#A0A1A7',
+      brightBlack: '#4F525D', brightRed: '#DF6C75', brightGreen: '#98C379', brightYellow: '#B8862F', brightBlue: '#61AFEF', brightMagenta: '#C577DD', brightCyan: '#56B5C1', brightWhite: '#7A7C82' },
+    solarizedDark: { name: 'Solarized Dark', background: '#002B36', foreground: '#839496', cursor: '#93A1A1', selectionBackground: '#FFFFFF26',
+      black: '#002B36', red: '#DC322F', green: '#859900', yellow: '#B58900', blue: '#268BD2', magenta: '#D33682', cyan: '#2AA198', white: '#EEE8D5',
+      brightBlack: '#073642', brightRed: '#CB4B16', brightGreen: '#586E75', brightYellow: '#657B83', brightBlue: '#839496', brightMagenta: '#6C71C4', brightCyan: '#93A1A1', brightWhite: '#FDF6E3' },
+    solarizedLight: { name: 'Solarized Light', light: true, background: '#FDF6E3', foreground: '#657B83', cursor: '#586E75', selectionBackground: '#00000020',
+      black: '#002B36', red: '#DC322F', green: '#859900', yellow: '#B58900', blue: '#268BD2', magenta: '#D33682', cyan: '#2AA198', white: '#EEE8D5',
+      brightBlack: '#073642', brightRed: '#CB4B16', brightGreen: '#586E75', brightYellow: '#657B83', brightBlue: '#839496', brightMagenta: '#6C71C4', brightCyan: '#93A1A1', brightWhite: '#FDF6E3' },
+    tangoDark: { name: 'Tango Dark', background: '#000000', foreground: '#D3D7CF', cursor: '#FFFFFF', selectionBackground: '#FFFFFF40',
+      black: '#000000', red: '#CC0000', green: '#4E9A06', yellow: '#C4A000', blue: '#3465A4', magenta: '#75507B', cyan: '#06989A', white: '#D3D7CF',
+      brightBlack: '#555753', brightRed: '#EF2929', brightGreen: '#8AE234', brightYellow: '#FCE94F', brightBlue: '#729FCF', brightMagenta: '#AD7FA8', brightCyan: '#34E2E2', brightWhite: '#EEEEEC' },
+    dracula: { name: 'Dracula', background: '#282A36', foreground: '#F8F8F2', cursor: '#F8F8F2', selectionBackground: '#44475A',
+      black: '#21222C', red: '#FF5555', green: '#50FA7B', yellow: '#F1FA8C', blue: '#BD93F9', magenta: '#FF79C6', cyan: '#8BE9FD', white: '#F8F8F2',
+      brightBlack: '#6272A4', brightRed: '#FF6E6E', brightGreen: '#69FF94', brightYellow: '#FFFFA5', brightBlue: '#D6ACFF', brightMagenta: '#FF92DF', brightCyan: '#A4FFFF', brightWhite: '#FFFFFF' },
+    nord: { name: 'Nord', background: '#2E3440', foreground: '#D8DEE9', cursor: '#D8DEE9', selectionBackground: '#434C5E',
+      black: '#3B4252', red: '#BF616A', green: '#A3BE8C', yellow: '#EBCB8B', blue: '#81A1C1', magenta: '#B48EAD', cyan: '#88C0D0', white: '#E5E9F0',
+      brightBlack: '#4C566A', brightRed: '#BF616A', brightGreen: '#A3BE8C', brightYellow: '#EBCB8B', brightBlue: '#81A1C1', brightMagenta: '#B48EAD', brightCyan: '#8FBCBB', brightWhite: '#ECEFF4' },
+  };
+  const scheme = () => SCHEMES[settings.scheme] || SCHEMES.campbell;
+  const xtTheme = () => { const { name, light, ...t } = scheme(); return t; };
+
+  function fontStack() {
+    const q = (n) => (/^[\w-]+$/.test(n) && !/^(monospace|serif|sans-serif)$/.test(n) ? n : JSON.stringify(n));
+    const custom = settings.fontCustom.split(',').map((s) => s.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+    const names = [...custom, settings.fontFamily, 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', 'Liberation Mono'];
+    if (settings.cjkFont) names.push(settings.cjkFont);
+    names.push('Microsoft JhengHei', 'Noto Sans Mono CJK TC', 'Noto Sans CJK TC');
+    return [...new Set(names.filter(Boolean))].map(q).join(', ') + ', monospace';
+  }
+  function termOptions() {
+    return {
+      fontFamily: fontStack(),
+      fontSize: Math.max(6, Math.min(72, Number(settings.fontSize) + zoom)),
+      lineHeight: Number(settings.lineHeight) || 1.2,
+      letterSpacing: Number(settings.letterSpacing) || 0,
+      fontWeight: settings.fontWeight,
+      fontWeightBold: settings.fontWeightBold,
+      cursorStyle: settings.cursorStyle,
+      cursorBlink: !!settings.cursorBlink,
+      cursorInactiveStyle: 'outline',
+      scrollback: Math.max(500, Math.min(200000, Number(settings.scrollback) || 10000)),
+      theme: xtTheme(),
+      drawBoldTextInBrightColors: true,
+      minimumContrastRatio: 1,
+      rightClickSelectsWord: false,
+    };
+  }
+
+  // ---------- profiles and paths ----------
+  let profiles = [];
+  const profileOf = (id) => profiles.find((p) => p.id === id) || profiles[0] || { id: '', name: 'Shell' };
+  const defaultProfile = () => profileOf(settings.profile).id;
+  function shellKind(id) {
+    return { pwsh: 'ps', powershell: 'ps', cmd: 'cmd', wsl: 'wsl', gitbash: 'gitbash' }[id] || (isWin ? 'ps' : 'posix');
+  }
+  const sep = () => (isWin ? '\\' : '/');
+  function baseName(p) {
+    if (!p) return '';
+    const t = p.replace(/[\\/]+$/, '');
+    return t.split(/[\\/]/).pop() || p;
+  }
+  function winToUnix(p, prefix) {
+    const m = /^([A-Za-z]):[\\/]?(.*)$/.exec(p);
+    if (!m) return p.replace(/\\/g, '/');
+    return `${prefix}${m[1].toLowerCase()}/${m[2].replace(/\\/g, '/')}`.replace(/\/$/, '') || '/';
+  }
+  // A path as text the pane's shell reads as one argument.
+  function quotePath(p, kind) {
+    if (kind === 'wsl') p = winToUnix(p, '/mnt/');
+    if (kind === 'gitbash') p = winToUnix(p, '/');
+    const plain = /^[\w.:\\/~+@%-]+$/.test(p);
+    if (kind === 'ps') return plain ? p : `'${p.replace(/'/g, "''")}'`;
+    if (kind === 'cmd') return plain ? p : `"${p.replace(/"/g, '')}"`;
+    return plain ? p : `'${p.replace(/'/g, "'\\''")}'`;
+  }
+  function cdCommand(p, kind) {
+    const q = quotePath(p, kind);
+    if (kind === 'ps') return `Set-Location -LiteralPath ${q}`;
+    if (kind === 'cmd') return `cd /d ${q}`;
+    return `cd ${q}`;
+  }
+
+  // ---------- tabs and panes ----------
+  const tabsEl = $('#tabs');
+  const panesEl = $('#panes');
+  const tabs = [];
+  const panes = new Map(); // pty id -> pane
+  let active = null; // the tab shown
+  let seq = 0;
+
+  function decode(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function newTabDir() {
+    if (settings.newTabDir === 'home') return null;
+    if (settings.newTabDir === 'custom' && settings.customDir.trim()) return settings.customDir.trim();
+    return focusPane()?.cwd || side.root || null;
+  }
+
+  function newTab(opts = {}) {
+    const tab = { id: ++seq, root: h('div', 'tabroot'), focus: null, title: '' };
+    panesEl.appendChild(tab.root);
+    tabs.push(tab);
+    const pane = createPane(tab, { profile: opts.profile || defaultProfile(), cwd: opts.cwd === undefined ? newTabDir() : opts.cwd });
+    tab.root.appendChild(pane.el);
+    showTab(tab);
+    startPane(pane);
+    return tab;
+  }
+
+  function createPane(tab, { profile, cwd }) {
+    const id = ++seq;
+    const el = h('div', 'pane');
+    const host = h('div', 'xt-host');
+    el.appendChild(host);
+    const pane = { id, tab, el, host, profile, cwd: cwd || '', title: '', alive: false, started: 0 };
+    el.style.flex = '1 1 0';
+    el.addEventListener('mousedown', () => setFocus(pane), true);
+    panes.set(id, pane);
+    return pane;
+  }
+
+  function startPane(pane) {
+    const xt = new window.Terminal({
+      ...termOptions(),
+      allowProposedApi: true,
+      ...(isWin ? { windowsPty: { backend: 'conpty', buildNumber: info.windows_build || 19045 } } : {}),
+    });
+    pane.xt = xt;
+    pane.fit = new window.FitAddon.FitAddon();
+    pane.search = new window.SearchAddon.SearchAddon();
+    xt.loadAddon(pane.fit);
+    xt.loadAddon(pane.search);
+    xt.loadAddon(new window.WebLinksAddon.WebLinksAddon((ev, uri) => { ev.preventDefault?.(); invoke('open_path', { path: uri }).catch(() => {}); }));
+    try { xt.loadAddon(new window.Unicode11Addon.Unicode11Addon()); xt.unicode.activeVersion = '11'; } catch {}
+    pane.host.style.padding = `${settings.padding}px`;
+    xt.open(pane.host);
+    setGpu(pane, settings.gpu);
+    pane.search.onDidChangeResults?.(({ resultIndex, resultCount }) => {
+      if (focusPane() === pane) $('#search-count').textContent = resultCount ? `${resultIndex + 1}/${resultCount}` : '無結果';
+    });
+    // The folder the shell is in: OSC 9;9 (PowerShell, cmd, as Windows Terminal) and OSC 7 (fish, zsh, vte).
+    xt.parser.registerOscHandler(9, (d) => {
+      if (!d.startsWith('9;')) return false;
+      setCwd(pane, d.slice(2).replace(/^"|"$/g, ''));
+      return true;
+    });
+    xt.parser.registerOscHandler(7, (d) => {
+      try {
+        const u = new URL(d);
+        let p = decodeURIComponent(u.pathname);
+        if (/^\/[A-Za-z]:/.test(p)) p = p.slice(1).replace(/\//g, '\\');
+        setCwd(pane, p);
+      } catch {}
+      return true;
+    });
+    xt.onTitleChange((t) => { pane.title = t || ''; renderTabs(); });
+    xt.onData((d) => pane.alive && invoke('pty_write', { id: pane.id, data: d }).catch(() => {}));
+    xt.onBinary((d) => pane.alive && invoke('pty_write', { id: pane.id, data: d }).catch(() => {}));
+    xt.onResize(({ cols, rows }) => pane.alive && invoke('pty_resize', { id: pane.id, cols, rows }).catch(() => {}));
+    xt.onSelectionChange(() => { if (settings.copyOnSelect && xt.hasSelection()) copyText(xt.getSelection()); });
+    xt.textarea?.addEventListener('focus', () => setFocus(pane));
+    attachMouse(pane);
+    new ResizeObserver(() => fitPane(pane)).observe(pane.host);
+    fitPane(pane);
+    pane.alive = true;
+    pane.started = Date.now();
+    invoke('pty_open', { id: pane.id, profile: pane.profile, cwd: pane.cwd || null, cols: xt.cols, rows: xt.rows })
+      .catch((err) => { pane.alive = false; xt.write(`\r\n\x1b[31m無法啟動 Shell：${err}\x1b[0m\r\n`); showEnded(pane); });
+    setFocus(pane);
+    if (pane.tab === active) focusTerm(pane);
+  }
+
+  function setGpu(pane, on) {
+    if (on && !pane.webgl && window.WebglAddon) {
+      try {
+        const gl = new window.WebglAddon.WebglAddon();
+        gl.onContextLoss(() => { gl.dispose(); pane.webgl = null; });
+        pane.xt.loadAddon(gl);
+        pane.webgl = gl;
+      } catch { pane.webgl = null; }
+    } else if (!on && pane.webgl) {
+      pane.webgl.dispose();
+      pane.webgl = null;
+    }
+  }
+
+  let fitQueued = new Set();
+  function fitPane(pane) {
+    fitQueued.add(pane);
+    if (fitQueued.size > 1) return;
+    requestAnimationFrame(() => {
+      const list = [...fitQueued];
+      fitQueued = new Set();
+      for (const p of list) {
+        if (!p.xt || !p.host.isConnected || !p.host.clientWidth || !p.host.clientHeight) continue;
+        try { p.fit.fit(); } catch {}
+      }
+    });
+  }
+
+  function setCwd(pane, p) {
+    if (!p || pane.cwd === p) return;
+    pane.cwd = p;
+    renderTabs();
+    if (focusPane() === pane && settings.follow) side.setRoot(p);
+  }
+
+  function focusPane() { return active?.focus || null; }
+
+  function setFocus(pane) {
+    if (!pane) return;
+    const changed = pane.tab.focus !== pane;
+    pane.tab.focus = pane;
+    $$('.pane', pane.tab.root).forEach((e) => e.classList.toggle('focus', e === pane.el));
+    if (changed) {
+      renderTabs();
+      if (pane.tab === active && settings.follow && pane.cwd) side.setRoot(pane.cwd);
+    }
+  }
+
+  function focusTerm(pane = focusPane()) {
+    if (pane?.xt) setTimeout(() => pane.xt.focus(), 0);
+  }
+
+  function showTab(tab) {
+    active = tab;
+    for (const t of tabs) t.root.classList.toggle('on', t === tab);
+    renderTabs();
+    for (const p of panesIn(tab)) fitPane(p);
+    focusTerm(tab.focus);
+    if (settings.follow && tab.focus?.cwd) side.setRoot(tab.focus.cwd);
+    closeSearch(false);
+  }
+
+  const panesIn = (tab) => $$('.pane', tab.root).map((el) => [...panes.values()].find((p) => p.el === el)).filter(Boolean);
+
+  function tabTitle(tab) {
+    const p = tab.focus || panesIn(tab)[0];
+    if (!p) return 'Terminal';
+    const prof = profileOf(p.profile).name;
+    const t = (p.title || '').trim();
+    // Shells that set a real title (vim, ssh, bash prompts) keep it; an exe path isn't one.
+    if (t && !/\.exe$/i.test(t) && !/^(Windows PowerShell|命令提示字元|Command Prompt|Administrator:)/i.test(t)) return t;
+    return p.cwd ? `${baseName(p.cwd)} — ${prof}` : prof;
+  }
+
+  function renderTabs() {
+    tabsEl.textContent = '';
+    for (const tab of tabs) {
+      const el = h('div', `tab${tab === active ? ' active' : ''}`);
+      el.setAttribute('role', 'tab');
+      const title = tabTitle(tab);
+      const n = panesIn(tab).length;
+      el.title = `${title}${tab.focus?.cwd ? `\n${tab.focus.cwd}` : ''}${n > 1 ? `\n${n} 個窗格` : ''}`;
+      el.appendChild(h('span', 'tt', title));
+      const x = h('span', 'x', '✕');
+      x.title = '關閉分頁';
+      x.addEventListener('click', (ev) => { ev.stopPropagation(); closeTab(tab); });
+      el.appendChild(x);
+      el.addEventListener('mousedown', (ev) => {
+        if (ev.button === 1) { ev.preventDefault(); closeTab(tab); return; }
+        if (ev.button === 0) { showTab(tab); startTabDrag(ev, tab); }
+      });
+      el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); tabMenu(ev, tab); });
+      tabsEl.appendChild(el);
+    }
+    if (active) {
+      const t = tabTitle(active);
+      document.title = t;
+      appWindow?.setTitle?.(`${t} — Terminal`).catch?.(() => {});
+    }
+  }
+
+  // Drag a tab sideways to reorder.
+  function startTabDrag(ev, tab) {
+    const x0 = ev.clientX;
+    let moved = false;
+    const move = (e) => {
+      if (!moved && Math.abs(e.clientX - x0) < 6) return;
+      moved = true;
+      const els = $$('.tab', tabsEl);
+      const i = tabs.indexOf(tab);
+      els[i]?.classList.add('dragging');
+      for (let j = 0; j < els.length; j++) {
+        const r = els[j].getBoundingClientRect();
+        if (j !== i && e.clientX > r.left && e.clientX < r.right) {
+          tabs.splice(i, 1);
+          tabs.splice(j, 0, tab);
+          renderTabs();
+          $$('.tab', tabsEl)[j]?.classList.add('dragging');
+          break;
+        }
+      }
+    };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); renderTabs(); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  }
+
+  function closeTab(tab) {
+    for (const p of panesIn(tab)) disposePane(p);
+    const i = tabs.indexOf(tab);
+    tabs.splice(i, 1);
+    tab.root.remove();
+    if (!tabs.length) { closeWindow(); return; }
+    if (active === tab) showTab(tabs[Math.min(i, tabs.length - 1)]);
+    else renderTabs();
+  }
+
+  function disposePane(pane) {
+    if (pane.alive) invoke('pty_close', { id: pane.id }).catch(() => {});
+    pane.alive = false;
+    panes.delete(pane.id);
+    try { pane.xt?.dispose(); } catch {}
+  }
+
+  // Closes one pane; the split it was in gives its space to the other side.
+  function closePane(pane = focusPane()) {
+    if (!pane) return;
+    const tab = pane.tab;
+    const parent = pane.el.parentElement;
+    if (parent === tab.root) { closeTab(tab); return; }
+    const sibling = [...parent.children].find((c) => c !== pane.el && !c.classList.contains('divider'));
+    disposePane(pane);
+    sibling.style.flex = parent.style.flex || '1 1 0';
+    parent.replaceWith(sibling);
+    const rest = panesIn(tab);
+    tab.root.classList.toggle('multi', rest.length > 1);
+    tab.focus = null;
+    const next = rest.find((p) => sibling.contains(p.el)) || rest[0];
+    setFocus(next);
+    rest.forEach(fitPane);
+    focusTerm(next);
+  }
+
+  // Splits the focused pane: `row` puts the new one on the right, `col` below.
+  function split(dir, pane = focusPane()) {
+    if (!pane) return;
+    const tab = pane.tab;
+    const box = h('div', `split ${dir}`);
+    box.style.flex = pane.el.style.flex || '1 1 0';
+    pane.el.replaceWith(box);
+    pane.el.style.flex = '1 1 0';
+    const kind = settings.newTabDir;
+    const cwd = kind === 'home' ? null : kind === 'custom' && settings.customDir.trim() ? settings.customDir.trim() : pane.cwd || side.root || null;
+    const other = createPane(tab, { profile: pane.profile, cwd });
+    const divider = h('div', 'divider');
+    box.append(pane.el, divider, other.el);
+    attachDivider(divider, box, dir);
+    tab.root.classList.add('multi');
+    startPane(other);
+    panesIn(tab).forEach(fitPane);
+  }
+
+  function attachDivider(divider, box, dir) {
+    divider.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      divider.setPointerCapture(ev.pointerId);
+      divider.classList.add('drag');
+      const a = divider.previousElementSibling, b = divider.nextElementSibling;
+      const move = (e) => {
+        const r = box.getBoundingClientRect();
+        const f = dir === 'row' ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
+        const k = Math.max(0.08, Math.min(0.92, f));
+        a.style.flex = `${k} 1 0`;
+        b.style.flex = `${1 - k} 1 0`;
+      };
+      const up = () => {
+        divider.classList.remove('drag');
+        divider.removeEventListener('pointermove', move);
+        divider.removeEventListener('pointerup', up);
+      };
+      divider.addEventListener('pointermove', move);
+      divider.addEventListener('pointerup', up);
+    });
+  }
+
+  // Alt+arrow: the nearest pane that way.
+  function moveFocus(dx, dy) {
+    const cur = focusPane();
+    if (!cur) return;
+    const r = cur.el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let best = null, bestD = Infinity;
+    for (const p of panesIn(cur.tab)) {
+      if (p === cur) continue;
+      const q = p.el.getBoundingClientRect();
+      const ok = dx > 0 ? q.left >= r.right - 2 : dx < 0 ? q.right <= r.left + 2 : dy > 0 ? q.top >= r.bottom - 2 : q.bottom <= r.top + 2;
+      if (!ok) continue;
+      const d = Math.hypot(q.left + q.width / 2 - cx, q.top + q.height / 2 - cy);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    if (best) { setFocus(best); focusTerm(best); }
+  }
+
+  function showEnded(pane, code) {
+    if (pane.el.querySelector('.ended')) return;
+    const bar = h('div', 'ended');
+    bar.appendChild(h('span', '', code === undefined ? '程序已結束' : `程序已結束（${code}）`));
+    const again = h('button', '', '重新啟動');
+    again.addEventListener('click', () => restartPane(pane));
+    const close = h('button', '', '關閉');
+    close.addEventListener('click', () => closePane(pane));
+    bar.append(again, close);
+    pane.el.appendChild(bar);
+    renderTabs();
+  }
+
+  function restartPane(pane) {
+    pane.el.querySelector('.ended')?.remove();
+    pane.xt.write('\r\n');
+    pane.alive = true;
+    pane.started = Date.now();
+    invoke('pty_open', { id: pane.id, profile: pane.profile, cwd: pane.cwd || null, cols: pane.xt.cols, rows: pane.xt.rows })
+      .catch((err) => { pane.alive = false; pane.xt.write(`\r\n無法啟動 Shell：${err}\r\n`); showEnded(pane); });
+    focusTerm(pane);
+  }
+
+  listen('pty-data', (e) => {
+    const { id, data } = e.payload;
+    panes.get(id)?.xt?.write(decode(data));
+  });
+  listen('pty-exit', (e) => {
+    const pane = panes.get(e.payload);
+    if (!pane || !pane.alive) return;
+    pane.alive = false;
+    // `exit` closes the pane, as in Windows Terminal; a shell that ends right
+    // away keeps its pane open so what it printed can be read.
+    if (Date.now() - pane.started > 2000) closePane(pane);
+    else showEnded(pane);
+  });
+  listen('open-dir', (e) => newTab({ cwd: e.payload || null }));
+
+  // ---------- clipboard and mouse ----------
+  function copyText(text) {
+    if (text) navigator.clipboard?.writeText(text).catch(() => {});
+  }
+  async function pasteInto(pane = focusPane()) {
+    if (!pane?.alive) return;
+    const text = await navigator.clipboard?.readText().catch(() => '');
+    if (text) { pane.xt.focus(); pane.xt.paste(text); }
+  }
+  function sendText(pane, text) {
+    if (pane?.alive) invoke('pty_write', { id: pane.id, data: text }).catch(() => {});
+  }
+
+  function attachMouse(pane) {
+    // A right-click copies a selection or pastes (Windows Terminal), or shows the menu.
+    pane.host.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setFocus(pane);
+      if (settings.rightClick === 'menu' || ev.shiftKey) { paneMenu(ev, pane); return; }
+      if (pane.xt.hasSelection()) { copyText(pane.xt.getSelection()); pane.xt.clearSelection(); }
+      else pasteInto(pane);
+    }, true);
+    pane.host.addEventListener('wheel', (ev) => {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setZoom(zoom + (ev.deltaY < 0 ? 1 : -1));
+    }, { passive: false, capture: true });
+  }
+
+  function setZoom(z) {
+    zoom = Math.max(-8, Math.min(40, z));
+    applySettings();
+  }
+
+  // ---------- menus ----------
+  const menuEl = $('#menu');
+  function showMenu(x, y, items) {
+    menuEl.textContent = '';
+    for (const it of items) {
+      if (it === '-') { menuEl.appendChild(h('hr')); continue; }
+      const mi = h('div', `mi${it.disabled ? ' disabled' : ''}`);
+      mi.appendChild(h('span', '', it.label));
+      if (it.key) mi.appendChild(h('span', 'k', it.key));
+      mi.addEventListener('click', () => { hideMenu(); it.run(); });
+      menuEl.appendChild(mi);
+    }
+    menuEl.hidden = false;
+    const r = menuEl.getBoundingClientRect();
+    menuEl.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
+    menuEl.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+  }
+  function hideMenu() { menuEl.hidden = true; }
+  document.addEventListener('mousedown', (ev) => { if (!menuEl.contains(ev.target)) hideMenu(); }, true);
+  window.addEventListener('blur', hideMenu);
+
+  function paneMenu(ev, pane) {
+    const sel = pane.xt.hasSelection();
+    showMenu(ev.clientX, ev.clientY, [
+      { label: '拷貝', key: 'Ctrl+Shift+C', disabled: !sel, run: () => copyText(pane.xt.getSelection()) },
+      { label: '貼上', key: 'Ctrl+V', run: () => pasteInto(pane) },
+      { label: '全選', run: () => pane.xt.selectAll() },
+      '-',
+      { label: '搜尋…', key: 'Ctrl+Shift+F', run: openSearch },
+      { label: '清除畫面', key: 'Ctrl+Shift+K', run: () => pane.xt.clear() },
+      '-',
+      { label: '向右分割', key: 'Alt+Shift++', run: () => split('row', pane) },
+      { label: '向下分割', key: 'Alt+Shift+-', run: () => split('col', pane) },
+      { label: '關閉窗格', key: 'Ctrl+Shift+W', run: () => closePane(pane) },
+    ]);
+  }
+
+  function tabMenu(ev, tab) {
+    showMenu(ev.clientX, ev.clientY, [
+      { label: '複製分頁', run: () => newTab({ profile: tab.focus?.profile, cwd: tab.focus?.cwd || null }) },
+      { label: '向右分割', run: () => { showTab(tab); split('row'); } },
+      { label: '向下分割', run: () => { showTab(tab); split('col'); } },
+      '-',
+      { label: '關閉其他分頁', disabled: tabs.length < 2, run: () => tabs.filter((t) => t !== tab).forEach(closeTab) },
+      { label: '關閉分頁', key: 'Ctrl+Shift+W', run: () => closeTab(tab) },
+    ]);
+  }
+
+  function profileMenu(x, y) {
+    showMenu(x, y, [
+      ...profiles.map((p, i) => ({ label: p.name + (p.id === defaultProfile() ? '（預設）' : ''), key: i < 9 ? `Ctrl+Shift+${i + 1}` : '', run: () => newTab({ profile: p.id }) })),
+      '-',
+      { label: '設定', key: 'Ctrl+,', run: openSettings },
+    ]);
+  }
+  $('#new-tab').addEventListener('click', () => newTab());
+  $('#new-tab-menu').addEventListener('click', (ev) => { const r = ev.currentTarget.getBoundingClientRect(); profileMenu(r.left, r.bottom + 4); });
+  $('#tabbar').addEventListener('dblclick', (ev) => { if (ev.target.id === 'tabbar' || ev.target.id === 'tabs' || ev.target.classList.contains('spacer')) newTab(); });
+  $('#open-settings').addEventListener('click', () => openSettings());
+  $('#toggle-side').addEventListener('click', () => toggleSidebar());
+
+  // ---------- search ----------
+  const searchBar = $('#searchbar');
+  const searchInput = $('#search-input');
+  function searchOpts() {
+    return {
+      caseSensitive: $('#search-case').checked, wholeWord: $('#search-word').checked, regex: $('#search-regex').checked,
+      decorations: { matchBackground: '#515C6A', activeMatchBackground: '#EAA549', matchOverviewRuler: '#d186167e', activeMatchColorOverviewRuler: '#A0A0A0' },
+    };
+  }
+  function openSearch() {
+    searchBar.hidden = false;
+    const sel = focusPane()?.xt.getSelection();
+    if (sel && !sel.includes('\n')) searchInput.value = sel;
+    searchInput.focus();
+    searchInput.select();
+    if (searchInput.value) find(true);
+  }
+  function closeSearch(refocus = true) {
+    if (searchBar.hidden) return;
+    searchBar.hidden = true;
+    for (const p of panes.values()) p.search?.clearDecorations();
+    $('#search-count').textContent = '';
+    if (refocus) focusTerm();
+  }
+  function find(next, incremental = false) {
+    const p = focusPane();
+    if (!p) return;
+    const q = searchInput.value;
+    if (!q) { p.search.clearDecorations(); $('#search-count').textContent = ''; return; }
+    let found;
+    try { found = next ? p.search.findNext(q, { ...searchOpts(), incremental }) : p.search.findPrevious(q, searchOpts()); } catch { found = false; }
+    if (!found) $('#search-count').textContent = '無結果';
+  }
+  searchInput.addEventListener('input', () => find(true, true));
+  searchInput.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); find(!ev.shiftKey); }
+    if (ev.key === 'Escape') { ev.preventDefault(); closeSearch(); }
+  });
+  for (const id of ['search-case', 'search-word', 'search-regex']) $(`#${id}`).addEventListener('change', () => find(true, true));
+  $('#search-next').addEventListener('click', () => find(true));
+  $('#search-prev').addEventListener('click', () => find(false));
+  $('#search-close').addEventListener('click', () => closeSearch());
+
+  // ---------- keyboard ----------
+  document.addEventListener('keydown', (ev) => {
+    const k = ev.key.toLowerCase();
+    const inField = ev.target.closest?.('input, select, textarea:not(.xterm-helper-textarea)');
+    const ctrl = ev.ctrlKey && !ev.metaKey;
+    let done = true;
+    if (ev.key === 'Escape' && !menuEl.hidden) hideMenu();
+    else if (ev.key === 'Escape' && !$('#settings').hidden) closeSettings();
+    else if (!$('#settings').hidden) done = false;
+    else if (ctrl && ev.shiftKey && !ev.altKey && k === 't') newTab();
+    else if (ctrl && ev.shiftKey && !ev.altKey && k === 'w') closePane();
+    else if (ctrl && !ev.altKey && ev.key === 'Tab') cycleTab(ev.shiftKey ? -1 : 1);
+    else if (ctrl && !ev.altKey && (ev.key === 'PageDown' || ev.key === 'PageUp') && !ev.shiftKey) cycleTab(ev.key === 'PageDown' ? 1 : -1);
+    else if (ctrl && ev.altKey && /^Digit[1-9]$/.test(ev.code)) { const t = tabs[Number(ev.code.slice(5)) - 1]; if (t) showTab(t); }
+    else if (ctrl && ev.shiftKey && !ev.altKey && /^Digit[1-9]$/.test(ev.code)) { const p = profiles[Number(ev.code.slice(5)) - 1]; if (p) newTab({ profile: p.id }); }
+    else if (ev.altKey && ev.shiftKey && !ctrl && (ev.code === 'Equal' || ev.code === 'NumpadAdd')) split('row');
+    else if (ev.altKey && ev.shiftKey && !ctrl && (ev.code === 'Minus' || ev.code === 'NumpadSubtract')) split('col');
+    else if (ev.altKey && !ev.shiftKey && !ctrl && ev.key.startsWith('Arrow') && !inField) {
+      moveFocus(ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0, ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowUp' ? -1 : 0);
+    }
+    else if (ctrl && ev.shiftKey && !ev.altKey && k === 'f') openSearch();
+    else if (ctrl && ev.shiftKey && !ev.altKey && k === 'k') focusPane()?.xt.clear();
+    else if (ctrl && ev.shiftKey && !ev.altKey && k === 'e') toggleSidebar();
+    else if (ctrl && !ev.altKey && (ev.key === ',' || ev.code === 'Comma')) openSettings();
+    else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Equal' || ev.code === 'NumpadAdd')) setZoom(zoom + 1);
+    else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Minus' || ev.code === 'NumpadSubtract')) setZoom(zoom - 1);
+    else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Digit0' || ev.code === 'Numpad0')) setZoom(0);
+    else if (inField) done = false;
+    else if (ctrl && !ev.altKey && k === 'c' && (ev.shiftKey || focusPane()?.xt.hasSelection())) {
+      const xt = focusPane()?.xt;
+      if (xt?.hasSelection()) { copyText(xt.getSelection()); xt.clearSelection(); }
+    }
+    else if (ctrl && ev.shiftKey && !ev.altKey && k === 'v') pasteInto();
+    // Ctrl+V: the browser's own paste event reaches xterm's text box.
+    else done = false;
+    if (done) { ev.preventDefault(); ev.stopPropagation(); }
+  }, true);
+
+  function cycleTab(d) {
+    if (tabs.length < 2) return;
+    const i = tabs.indexOf(active);
+    showTab(tabs[(i + d + tabs.length) % tabs.length]);
+  }
+
+  // ---------- file sidebar ----------
+  const FOLDER_SVG = '<svg viewBox="0 0 16 16" width="15" height="15"><path fill="#DCB67A" d="M1.5 3.5A1 1 0 0 1 2.5 2.5h3.6l1.5 1.5h5.9a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H2.5a1 1 0 0 1-1-1z"/></svg>';
+  const FILE_SVG = '<svg viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-opacity=".6" d="M3.5 1.5h6l3 3v10h-9z M9.5 1.5v3h3"/></svg>';
+  const treeEl = $('#tree');
+  const side = {
+    root: '',
+    cache: new Map(), // folder -> entries
+    open: new Set(), // expanded folders
+    sel: '',
+    async list(path) {
+      if (!this.cache.has(path)) this.cache.set(path, await invoke('list_dir', { path, showHidden: !!settings.showHidden }));
+      return this.cache.get(path);
+    },
+    setRoot(path) {
+      if (!path || path === this.root) return;
+      this.root = path;
+      this.open.clear();
+      this.render();
+    },
+    refresh() { this.cache.clear(); this.render(); },
+    async render() {
+      const root = this.root;
+      $('#side-path').textContent = `\u200E${root}\u200E`; // left-to-right inside the right-aligned box
+      $('#side-path').title = root;
+      const frag = document.createDocumentFragment();
+      await this.fill(frag, root, 0);
+      if (root !== this.root) return; // moved on meanwhile
+      treeEl.textContent = '';
+      treeEl.appendChild(frag);
+    },
+    async fill(container, dir, depth) {
+      let entries;
+      try { entries = await this.list(dir); } catch (err) {
+        container.appendChild(Object.assign(h('div', 'tree-msg', `無法讀取：${err}`), { style: `padding-left:${10 + depth * 14}px` }));
+        return;
+      }
+      if (!entries.length) container.appendChild(Object.assign(h('div', 'tree-msg', '（空的）'), { style: `padding-left:${10 + depth * 14}px` }));
+      for (const e of entries) {
+        const row = this.row(e, depth);
+        container.appendChild(row);
+        if (e.dir && this.open.has(e.path)) {
+          const kids = h('div', 'kids');
+          kids.dataset.for = e.path;
+          container.appendChild(kids);
+          await this.fill(kids, e.path, depth + 1);
+        }
+      }
+    },
+    row(e, depth) {
+      const row = h('div', `node${e.dir ? ' dir' : ''}${e.hidden ? ' hid' : ''}${this.open.has(e.path) ? ' open' : ''}${this.sel === e.path ? ' sel' : ''}`);
+      row.setAttribute('role', 'treeitem');
+      row.dataset.path = e.path;
+      row.dataset.dir = e.dir ? '1' : '';
+      row.style.paddingLeft = `${4 + depth * 14}px`;
+      row.title = e.dir ? e.path : `${e.path}\n${fmtSize(e.size)}${e.modified ? ` · ${new Date(e.modified * 1000).toLocaleString()}` : ''}`;
+      row.appendChild(h('span', 'tw', e.dir ? '▶' : ''));
+      const ic = h('span', 'ic');
+      ic.innerHTML = e.dir ? FOLDER_SVG : FILE_SVG;
+      row.appendChild(ic);
+      row.appendChild(h('span', 'nm', e.name));
+      row._entry = e;
+      row._depth = depth;
+      return row;
+    },
+    async toggle(row) {
+      const e = row._entry;
+      if (!e?.dir) return;
+      const next = row.nextElementSibling;
+      if (this.open.has(e.path)) {
+        this.open.delete(e.path);
+        row.classList.remove('open');
+        if (next?.classList.contains('kids') && next.dataset.for === e.path) next.remove();
+        return;
+      }
+      this.open.add(e.path);
+      row.classList.add('open');
+      const kids = h('div', 'kids');
+      kids.dataset.for = e.path;
+      row.after(kids);
+      await this.fill(kids, e.path, row._depth + 1);
+    },
+    select(row) {
+      $$('.node.sel', treeEl).forEach((n) => n.classList.remove('sel'));
+      if (!row) return;
+      row.classList.add('sel');
+      this.sel = row.dataset.path;
+      row.scrollIntoView({ block: 'nearest' });
+    },
+  };
+  function fmtSize(n) {
+    if (n < 1024) return `${n} B`;
+    const u = ['KB', 'MB', 'GB', 'TB'];
+    let i = -1;
+    do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+    return `${n.toFixed(n < 10 ? 1 : 0)} ${u[i]}`;
+  }
+
+  // Runs the folder's `cd` in the focused pane.
+  function cdHere(path) {
+    const p = focusPane();
+    if (!p?.alive) return;
+    sendText(p, cdCommand(path, shellKind(p.profile)) + '\r');
+    focusTerm(p);
+  }
+  function insertPath(paths, pane = focusPane()) {
+    if (!pane?.alive) return;
+    const kind = shellKind(pane.profile);
+    sendText(pane, paths.map((p) => quotePath(p, kind)).join(' ') + ' ');
+    focusTerm(pane);
+  }
+
+  treeEl.addEventListener('click', (ev) => {
+    const row = ev.target.closest('.node');
+    if (!row || dragState.moved) return;
+    side.select(row);
+    if (row._entry.dir && (ev.target.closest('.tw') || ev.detail === 1)) side.toggle(row);
+  });
+  treeEl.addEventListener('dblclick', (ev) => {
+    const row = ev.target.closest('.node');
+    if (!row) return;
+    const e = row._entry;
+    if (e.dir) cdHere(e.path);
+    else invoke('open_path', { path: e.path }).catch((err) => toast('無法開啟', String(err)));
+  });
+  treeEl.addEventListener('keydown', (ev) => {
+    const rows = $$('.node', treeEl);
+    const cur = $('.node.sel', treeEl);
+    const i = rows.indexOf(cur);
+    if (ev.key === 'ArrowDown') side.select(rows[Math.min(rows.length - 1, i + 1)]);
+    else if (ev.key === 'ArrowUp') side.select(rows[Math.max(0, i - 1)]);
+    else if (ev.key === 'ArrowRight' && cur?._entry.dir && !side.open.has(cur.dataset.path)) side.toggle(cur);
+    else if (ev.key === 'ArrowLeft' && cur?._entry.dir && side.open.has(cur.dataset.path)) side.toggle(cur);
+    else if (ev.key === 'Enter' && cur) cur._entry.dir ? cdHere(cur.dataset.path) : invoke('open_path', { path: cur.dataset.path }).catch(() => {});
+    else if (ev.key === 'Backspace') goUp();
+    else return;
+    ev.preventDefault();
+  });
+  treeEl.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    const row = ev.target.closest('.node');
+    const e = row?._entry || { path: side.root, dir: true, name: baseName(side.root) };
+    if (row) side.select(row);
+    const pane = focusPane();
+    showMenu(ev.clientX, ev.clientY, [
+      ...(e.dir ? [
+        { label: '在終端機切換到此資料夾', key: '按兩下', disabled: !pane?.alive, run: () => cdHere(e.path) },
+        { label: '在新分頁開啟', run: () => newTab({ cwd: e.path }) },
+        { label: '在向右分割的窗格開啟', disabled: !pane, run: () => { const old = settings.newTabDir; settings.newTabDir = 'custom'; const c = settings.customDir; settings.customDir = e.path; split('row'); settings.newTabDir = old; settings.customDir = c; } },
+        { label: '設為檔案總覽的根目錄', run: () => side.setRoot(e.path) },
+        '-',
+      ] : [
+        { label: '開啟', key: '按兩下', run: () => invoke('open_path', { path: e.path }).catch((err) => toast('無法開啟', String(err))) },
+        '-',
+      ]),
+      { label: '把路徑貼到終端機', disabled: !pane?.alive, run: () => insertPath([e.path]) },
+      { label: '拷貝路徑', run: () => copyText(e.path) },
+      { label: '拷貝名稱', run: () => copyText(e.name || baseName(e.path)) },
+      { label: isWin ? '在檔案總管中顯示' : '在檔案管理員中顯示', run: () => invoke('reveal', { path: e.path }).catch(() => {}) },
+      '-',
+      { label: '重新整理', run: () => side.refresh() },
+    ]);
+  });
+
+  // Drag a file or folder from the sidebar onto a pane: its path is typed there.
+  const ghost = $('#drag-ghost');
+  const dragState = { row: null, x: 0, y: 0, moved: false, over: null };
+  treeEl.addEventListener('pointerdown', (ev) => {
+    const row = ev.target.closest('.node');
+    if (ev.button !== 0 || !row) return;
+    Object.assign(dragState, { row, x: ev.clientX, y: ev.clientY, moved: false, over: null });
+  });
+  window.addEventListener('pointermove', (ev) => {
+    const d = dragState;
+    if (!d.row) return;
+    if (!d.moved && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 6) return;
+    if (!d.moved) { d.moved = true; ghost.textContent = d.row._entry.name; ghost.hidden = false; }
+    ghost.style.left = `${ev.clientX + 12}px`;
+    ghost.style.top = `${ev.clientY + 8}px`;
+    const paneEl = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.pane');
+    if (d.over !== paneEl) { d.over?.classList.remove('drop'); paneEl?.classList.add('drop'); d.over = paneEl; }
+  });
+  window.addEventListener('pointerup', () => {
+    const d = dragState;
+    if (!d.row) return;
+    if (d.moved && d.over) {
+      const pane = [...panes.values()].find((p) => p.el === d.over);
+      if (pane) { setFocus(pane); insertPath([d.row._entry.path], pane); }
+    }
+    d.over?.classList.remove('drop');
+    ghost.hidden = true;
+    d.row = null;
+    setTimeout(() => { d.moved = false; }, 0);
+  });
+
+  async function goUp() {
+    const parent = await invoke('parent_dir', { path: side.root });
+    if (parent && parent !== side.root) {
+      const from = side.root;
+      side.setRoot(parent);
+      side.sel = from;
+    }
+  }
+  $('#side-up').addEventListener('click', goUp);
+  $('#side-refresh').addEventListener('click', () => side.refresh());
+  $('#side-hidden').addEventListener('click', () => { settings.showHidden = !settings.showHidden; save(); syncSideButtons(); side.refresh(); });
+  $('#side-follow').addEventListener('click', () => {
+    settings.follow = !settings.follow; save(); syncSideButtons();
+    if (settings.follow && focusPane()?.cwd) side.setRoot(focusPane().cwd);
+  });
+  $('#side-places').addEventListener('click', async (ev) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    const places = await invoke('places');
+    const pane = focusPane();
+    showMenu(r.left, r.bottom + 4, [
+      ...(pane?.cwd ? [{ label: `目前終端機：${baseName(pane.cwd)}`, run: () => side.setRoot(pane.cwd) }, '-'] : []),
+      ...places.map((p) => ({ label: p.name, run: () => side.setRoot(p.path) })),
+    ]);
+  });
+  function syncSideButtons() {
+    $('#side-hidden').classList.toggle('on', !!settings.showHidden);
+    $('#side-follow').classList.toggle('on', !!settings.follow);
+  }
+  function toggleSidebar(on = !settings.sidebar) {
+    settings.sidebar = on;
+    save();
+    applySettings();
+  }
+  // The sidebar's width: drag its edge.
+  $('#side-resizer').addEventListener('pointerdown', (ev) => {
+    const el = ev.currentTarget;
+    el.setPointerCapture(ev.pointerId);
+    el.classList.add('drag');
+    const move = (e) => {
+      settings.sideWidth = Math.max(140, Math.min(innerWidth * 0.6, e.clientX));
+      document.documentElement.style.setProperty('--side-w', `${settings.sideWidth}px`);
+    };
+    const up = () => { el.classList.remove('drag'); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); save(); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+  });
+
+  // Files dropped from File Explorer: their paths are typed in the pane under the pointer;
+  // a folder dropped on the sidebar becomes its root.
+  T?.webview?.getCurrentWebview?.().onDragDropEvent?.((e) => {
+    const { type, position, paths } = e.payload;
+    const at = position ? document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio) : null;
+    const paneEl = at?.closest('.pane');
+    $$('.pane.drop').forEach((el) => el !== paneEl && el.classList.remove('drop'));
+    if (type === 'over' || type === 'enter') paneEl?.classList.add('drop');
+    if (type === 'drop' && paths?.length) {
+      paneEl?.classList.remove('drop');
+      const pane = [...panes.values()].find((p) => p.el === paneEl);
+      if (pane) { setFocus(pane); insertPath(paths, pane); }
+      else if (at?.closest('#sidebar')) invoke('list_dir', { path: paths[0], showHidden: false }).then(() => side.setRoot(paths[0])).catch(() => {});
+    }
+    if (type === 'leave') $$('.pane.drop').forEach((el) => el.classList.remove('drop'));
+  });
+
+  // ---------- settings ----------
+  function applySettings() {
+    const root = document.documentElement;
+    const s = scheme();
+    root.classList.toggle('light', !!s.light);
+    root.style.setProperty('--bg', s.background);
+    root.style.setProperty('--fg', s.foreground);
+    root.style.setProperty('--ui-scale', String((Number(settings.uiScale) || 100) / 100));
+    root.style.setProperty('--side-w', `${settings.sideWidth}px`);
+    document.body.classList.toggle('no-side', !settings.sidebar);
+    appWindow?.setTheme?.(s.light ? 'light' : 'dark').catch?.(() => {});
+    const opts = termOptions();
+    for (const p of panes.values()) {
+      if (!p.xt) continue;
+      for (const [k, v] of Object.entries(opts)) if (k !== 'scrollback' || p.xt.options.scrollback !== v) p.xt.options[k] = v;
+      p.host.style.padding = `${settings.padding}px`;
+      setGpu(p, settings.gpu);
+      fitPane(p);
+    }
+    syncSideButtons();
+    updatePreview();
+    // A font loaded later changes the cell size: measure again.
+    document.fonts?.load(`${opts.fontSize}px ${opts.fontFamily}`).then(() => {
+      for (const p of panes.values()) if (p.xt) { p.xt.options.fontFamily = opts.fontFamily; fitPane(p); }
+    }).catch(() => {});
+  }
+  function updatePreview() {
+    const el = $('#font-preview');
+    const o = termOptions();
+    Object.assign(el.style, {
+      fontFamily: o.fontFamily, fontSize: `${o.fontSize}px`, lineHeight: String(o.lineHeight), letterSpacing: `${o.letterSpacing}px`,
+      fontWeight: o.fontWeight, background: scheme().background, color: scheme().foreground,
+    });
+  }
+
+  let fontList = null;
+  async function fillFontSelects() {
+    if (!fontList) fontList = await invoke('fonts').catch(() => []);
+    const fam = $('#s-fontFamily');
+    const shown = fontList.filter((f) => settings.allFonts || f.mono).map((f) => f.family);
+    if (!shown.includes(settings.fontFamily)) shown.unshift(settings.fontFamily);
+    fam.textContent = '';
+    for (const name of shown) {
+      const o = h('option', '', name);
+      o.value = name;
+      o.style.fontFamily = JSON.stringify(name);
+      fam.appendChild(o);
+    }
+    fam.value = settings.fontFamily;
+    const cjk = $('#s-cjkFont');
+    const CJK = /JhengHei|YaHei|Ming|Hei|Kai|Song|Gothic|Mincho|Meiryo|Yu |CJK|Noto Sans (TC|SC|JP|KR|HK)|Sarasa|Source Han|思源|微軟|標楷|新細明|蘋方|PingFang|Iosevka|LXGW|霞鶩/i;
+    const cjkNames = fontList.map((f) => f.family).filter((n) => CJK.test(n));
+    cjk.textContent = '';
+    cjk.appendChild(Object.assign(h('option', '', '自動（Microsoft JhengHei）'), { value: '' }));
+    for (const n of [...new Set([settings.cjkFont, ...cjkNames].filter(Boolean))]) cjk.appendChild(Object.assign(h('option', '', n), { value: n }));
+    cjk.value = settings.cjkFont;
+  }
+
+  function fillOtherSelects() {
+    const sch = $('#s-scheme');
+    sch.textContent = '';
+    for (const [id, s] of Object.entries(SCHEMES)) sch.appendChild(Object.assign(h('option', '', s.name), { value: id }));
+    const prof = $('#s-profile');
+    prof.textContent = '';
+    for (const p of profiles) prof.appendChild(Object.assign(h('option', '', p.name), { value: p.id }));
+  }
+
+  function bindSettings() {
+    for (const el of $$('[id^="s-"]', $('#settings'))) {
+      const key = el.id.slice(2);
+      if (!(key in DEFAULTS)) continue;
+      const read = () => (el.type === 'checkbox' ? el.checked : el.type === 'range' || el.type === 'number' ? Number(el.value) : el.value);
+      el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', () => {
+        settings[key] = read();
+        save();
+        showOutputs();
+        if (key === 'allFonts') fillFontSelects();
+        applySettings();
+      });
+    }
+    $('#s-reset').addEventListener('click', () => {
+      if (!confirm('把所有設定還原成預設值？')) return;
+      settings = { ...DEFAULTS };
+      save();
+      loadSettingsUi();
+      fillFontSelects();
+      applySettings();
+    });
+    for (const b of $$('#settings-nav button')) {
+      b.addEventListener('click', () => {
+        $$('#settings-nav button').forEach((x) => x.classList.toggle('on', x === b));
+        $$('.pages section').forEach((s) => s.classList.toggle('on', s.dataset.page === b.dataset.page));
+      });
+    }
+    $('#settings-close').addEventListener('click', closeSettings);
+    $('#settings').addEventListener('mousedown', (ev) => { if (ev.target.id === 'settings') closeSettings(); });
+  }
+  function loadSettingsUi() {
+    for (const el of $$('[id^="s-"]', $('#settings'))) {
+      const key = el.id.slice(2);
+      if (!(key in settings)) continue;
+      if (el.type === 'checkbox') el.checked = !!settings[key];
+      else el.value = settings[key];
+    }
+    showOutputs();
+  }
+  function showOutputs() {
+    const fmt = { fontSize: (v) => `${v} px`, lineHeight: (v) => Number(v).toFixed(2), letterSpacing: (v) => `${v} px`, padding: (v) => `${v} px`, uiScale: (v) => `${v}%` };
+    for (const o of $$('output', $('#settings'))) {
+      const key = o.htmlFor.value.slice(2);
+      o.textContent = (fmt[key] || String)(settings[key]);
+    }
+    $('#s-customDir').disabled = settings.newTabDir !== 'custom';
+  }
+  async function openSettings(page) {
+    hideMenu();
+    loadSettingsUi();
+    $('#settings').hidden = false;
+    if (page) $(`#settings-nav button[data-page="${page}"]`)?.click();
+    updatePreview();
+    await fillFontSelects();
+  }
+  function closeSettings() {
+    $('#settings').hidden = true;
+    focusTerm();
+  }
+
+  // ---------- updates ----------
+  const toastEl = $('#toast');
+  function toast(title, body, actions = [{ label: '關閉' }]) {
+    toastEl.textContent = '';
+    toastEl.appendChild(h('div', 't', title));
+    if (body) toastEl.appendChild(h('div', 'b', body));
+    const acts = h('div', 'acts');
+    for (const a of actions) {
+      const b = h('button', a.primary ? 'primary' : '', a.label);
+      b.addEventListener('click', () => { if (!a.keep) toastEl.hidden = true; a.run?.(); });
+      acts.appendChild(b);
+    }
+    toastEl.appendChild(acts);
+    toastEl.hidden = false;
+  }
+  async function checkUpdate(manual) {
+    const status = $('#update-status');
+    if (manual) status.textContent = '正在檢查…';
+    try {
+      const u = await invoke('check_update');
+      if (!u) { if (manual) status.textContent = `已是最新版本（${info.version}）。`; return; }
+      if (manual) status.textContent = `有新版本 ${u.version}。`;
+      toast(`有新版本 ${u.version}`, `目前版本 ${u.current}${u.notes ? `\n\n${u.notes}` : ''}`, [
+        { label: '稍後' },
+        { label: '更新並重新啟動', primary: true, keep: true, run: installUpdate },
+      ]);
+    } catch (err) {
+      if (manual) status.textContent = `無法檢查更新：${err}`;
+    }
+  }
+  async function installUpdate() {
+    toastEl.textContent = '';
+    toastEl.appendChild(h('div', 't', '正在下載更新…'));
+    const bar = h('progress');
+    toastEl.appendChild(bar);
+    const off = await listen('update-progress', (e) => {
+      const [got, total] = e.payload;
+      if (total) { bar.max = total; bar.value = got; }
+    });
+    try {
+      await invoke('install_update');
+    } catch (err) {
+      off?.();
+      toast('更新失敗', String(err));
+    }
+  }
+  $('#check-update').addEventListener('click', () => checkUpdate(true));
+
+  // ---------- window ----------
+  async function closeWindow() {
+    if (appWindow) { try { await appWindow.destroy(); return; } catch {} try { await appWindow.close(); } catch {} }
+    else window.close();
+  }
+  appWindow?.onCloseRequested?.((ev) => {
+    const n = panes.size;
+    if (settings.confirmClose && (tabs.length > 1 || n > 1) && !confirm(`要關閉 ${tabs.length} 個分頁（${n} 個終端機）嗎？`)) ev.preventDefault();
+  });
+  window.addEventListener('focus', () => { if ($('#settings').hidden && !document.activeElement?.closest?.('#sidebar, #searchbar')) focusTerm(); });
+
+  // ---------- start ----------
+  (async () => {
+    try { info = await invoke('app_info'); isWin = info.os === 'windows'; } catch {}
+    $('#about-version').textContent = info.version ? `版本 ${info.version}` : '';
+    profiles = await invoke('profiles').catch(() => []);
+    fillOtherSelects();
+    bindSettings();
+    applySettings();
+    const dir = await invoke('take_start_dir').catch(() => '');
+    side.root = '';
+    side.setRoot(dir);
+    newTab({ cwd: dir || null });
+    if (settings.autoUpdate && T) setTimeout(() => checkUpdate(false), 4000);
+  })();
+
+  // ---------- a stand-in backend, so the page can be tried in a browser ----------
+  function mockBackend() {
+    const handlers = {};
+    const emit = (name, payload) => (handlers[name] || []).forEach((cb) => cb({ payload }));
+    const enc = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+    const lines = {};
+    const fake = {
+      '/home/demo': [['Projects', 1], ['Documents', 1], ['Downloads', 1], ['.config', 1, 1], ['notes.md', 0], ['todo.txt', 0]],
+      '/home/demo/Projects': [['terminal', 1], ['website', 1], ['README.md', 0]],
+      '/home/demo/Projects/terminal': [['src', 1], ['Cargo.toml', 0], ['README.md', 0]],
+    };
+    const prompt = (id) => `\x1b]9;9;"${lines[id].cwd}"\x1b\\\x1b[32mdemo\x1b[0m:\x1b[34m${lines[id].cwd}\x1b[0m$ `;
+    return {
+      listen: async (name, cb) => { (handlers[name] ||= []).push(cb); return () => {}; },
+      invoke: async (cmd, a = {}) => {
+        switch (cmd) {
+          case 'app_info': return { version: '0.1.0-dev', os: 'linux', windows_build: 0 };
+          case 'profiles': return [{ id: 'default', name: 'bash' }, { id: 'zsh', name: 'zsh' }];
+          case 'take_start_dir': return '/home/demo';
+          case 'fonts': return [{ family: 'DejaVu Sans Mono', mono: true }, { family: 'Liberation Mono', mono: true }, { family: 'Noto Sans CJK TC', mono: false }];
+          case 'places': return [{ name: '家目錄', path: '/home/demo' }, { name: '/', path: '/' }];
+          case 'parent_dir': return a.path.replace(/\/[^/]+$/, '') || '/';
+          case 'list_dir': return (fake[a.path] || []).filter((e) => a.showHidden || !e[2]).map(([name, dir, hid]) => ({ name, dir: !!dir, hidden: !!hid, path: `${a.path}/${name}`, size: 1234, modified: 1765000000 }));
+          case 'pty_open':
+            lines[a.id] = { buf: '', cwd: a.cwd || '/home/demo' };
+            setTimeout(() => emit('pty-data', { id: a.id, data: enc(`Welcome to Terminal (browser preview)\r\n${prompt(a.id)}`) }), 30);
+            return null;
+          case 'pty_write': {
+            const l = lines[a.id];
+            let out = '';
+            for (const ch of a.data) {
+              if (ch === '\r') {
+                const m = /^cd '?([^']*)'?$/.exec(l.buf.trim());
+                if (m) l.cwd = m[1];
+                else if (l.buf.trim() === 'ls') out += '\r\n' + (fake[l.cwd] || []).map((e) => e[0]).join('  ');
+                else if (l.buf.trim()) out += `\r\n${l.buf.trim()}: command not found`;
+                out += `\r\n${prompt(a.id)}`;
+                l.buf = '';
+              } else if (ch === '\x7f') { if (l.buf) { l.buf = l.buf.slice(0, -1); out += '\b \b'; } } else { l.buf += ch; out += ch; }
+            }
+            emit('pty-data', { id: a.id, data: enc(out) });
+            return null;
+          }
+          case 'check_update': return null;
+          default: return null;
+        }
+      },
+    };
+  }
+})();

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Terminal",
+  "mainBinaryName": "Terminal",
+  "version": "0.1.0",
+  "identifier": "com.ctliwork.terminal",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Terminal",
+        "width": 1000,
+        "height": 640,
+        "minWidth": 420,
+        "minHeight": 240,
+        "center": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "ctliwork",
+    "shortDescription": "Terminal",
+    "longDescription": "A tabbed terminal for Windows, written in Rust",
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVBN0E2NzMyRUUwMDc5MTAKUldRUWVRRHVNbWQ2V3RDOWZmWWlvWTc0ZWd5SEJpaXNnL3k3Q1VJTWNzYnkrNUpsZkNmL21ka0YK",
+      "endpoints": [
+        "https://github.com/ctliwork/Terminal/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}
