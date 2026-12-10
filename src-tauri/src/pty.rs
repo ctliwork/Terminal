@@ -90,8 +90,69 @@ function global:prompt {
 /// The same for Command Prompt, through its PROMPT variable ($e is Escape).
 const CMD_PROMPT: &str = "$e]9;9;$P$e\\$P$G";
 
-/// The command for profile `id`; an unknown id gets the default shell.
-fn command(id: &str, cwd: &Path) -> CommandBuilder {
+/// The AI coding assistants a pane can start with. Only these fixed
+/// commands are ever run: the page names one, never a command line.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Launcher {
+    Claude,
+    Codex,
+}
+
+impl Launcher {
+    pub const ALL: [Launcher; 2] = [Launcher::Claude, Launcher::Codex];
+    fn command(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+    /// Whether it is installed (on PATH, as npm, winget or the installers put it).
+    pub fn installed(self) -> bool {
+        let name = self.command();
+        if cfg!(windows) {
+            ["exe", "cmd", "ps1", "bat"].iter().any(|ext| on_path(&format!("{name}.{ext}")).is_some())
+        } else {
+            on_path(name).is_some()
+        }
+    }
+}
+
+/// PowerShell starts the assistant after the user's profile; when it ends
+/// (or isn't installed) the pane stays a PowerShell in the same folder. An
+/// npm shim (.ps1) is run through its .cmd twin, which execution policy allows.
+fn assistant_script(launcher: Launcher) -> String {
+    format!(
+        r#"
+try {{
+  $tool = Get-Command '{}' -ErrorAction Stop
+  if ($tool.CommandType -eq 'ExternalScript') {{
+    $shim = [IO.Path]::ChangeExtension($tool.Source, 'cmd')
+    if (Test-Path -LiteralPath $shim -PathType Leaf) {{ $tool = $shim }}
+  }}
+  & $tool
+}} catch {{ Write-Host ('Terminal: ' + $_.Exception.Message) -ForegroundColor Red }}"#,
+        launcher.command()
+    )
+}
+
+/// portable-pty rebuilds Windows' PATH from the registry, which can drop
+/// entries the app inherited: keep those first, then the registered ones
+/// (so a CLI installed after the app started is still found).
+fn merge_path(process: &std::ffi::OsStr, registered: &std::ffi::OsStr) -> std::ffi::OsString {
+    let mut seen = std::collections::HashSet::new();
+    let paths = std::env::split_paths(process)
+        .chain(std::env::split_paths(registered))
+        .filter(|p| !p.as_os_str().is_empty() && seen.insert(p.to_string_lossy().to_lowercase()));
+    std::env::join_paths(paths).unwrap_or_else(|_| process.to_os_string())
+}
+
+/// The command for profile `id`, or for an assistant (`launcher`); an
+/// unknown id gets the default shell.
+fn command(id: &str, cwd: &Path, launcher: Option<Launcher>) -> CommandBuilder {
+    if let Some(launcher) = launcher {
+        return assistant_command(id, launcher);
+    }
     let all = profiles();
     let p = all.iter().find(|p| p.id == id).unwrap_or(&all[0]);
     let mut cmd = CommandBuilder::new(&p.program);
@@ -115,9 +176,47 @@ fn command(id: &str, cwd: &Path) -> CommandBuilder {
         "cmd" => cmd.env("PROMPT", CMD_PROMPT),
         _ => {}
     }
+    term_env(&mut cmd);
+    cmd
+}
+
+fn term_env(cmd: &mut CommandBuilder) {
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "RustTerminal");
+}
+
+/// An assistant in a shell that stays when it ends: PowerShell on Windows
+/// (the profile asked for when it is a PowerShell), the login shell elsewhere.
+fn assistant_command(id: &str, launcher: Launcher) -> CommandBuilder {
+    let mut cmd;
+    if cfg!(windows) {
+        let all = profiles();
+        let ps = all
+            .iter()
+            .find(|p| p.id == id && (p.id == "pwsh" || p.id == "powershell"))
+            .or_else(|| all.iter().find(|p| p.id == "pwsh" || p.id == "powershell"))
+            .expect("Windows PowerShell is always listed");
+        cmd = CommandBuilder::new(&ps.program);
+        cmd.arg("-NoLogo");
+        cmd.arg("-NoExit");
+        let script = format!("{PS_CWD_HOOK}\n{}", assistant_script(launcher));
+        let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        cmd.arg("-EncodedCommand");
+        cmd.arg(base64::engine::general_purpose::STANDARD.encode(utf16));
+        if let Some(process) = std::env::var_os("PATH") {
+            let merged = merge_path(&process, cmd.get_env("PATH").unwrap_or(std::ffi::OsStr::new("")));
+            cmd.env("PATH", merged);
+        }
+    } else {
+        let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        cmd = CommandBuilder::new(&sh);
+        cmd.arg("-l");
+        cmd.arg("-c");
+        cmd.arg(format!("{}; exec \"$SHELL\" -l", launcher.command()));
+        cmd.env("SHELL", &sh);
+    }
+    term_env(&mut cmd);
     cmd
 }
 
@@ -163,11 +262,13 @@ fn size(cols: u16, rows: u16) -> PtySize {
 }
 
 impl Sessions {
-    pub fn open(&self, app: AppHandle, id: u32, profile: &str, cwd: Option<&str>, cols: u16, rows: u16) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn open(&self, app: AppHandle, id: u32, profile: &str, launcher: Option<Launcher>, cwd: Option<&str>, cols: u16, rows: u16) -> Result<(), String> {
         let out = app.clone();
         self.start(
             id,
             profile,
+            launcher,
             &start_dir(cwd),
             cols,
             rows,
@@ -187,6 +288,7 @@ impl Sessions {
         &self,
         id: u32,
         profile: &str,
+        launcher: Option<Launcher>,
         cwd: &Path,
         cols: u16,
         rows: u16,
@@ -194,7 +296,7 @@ impl Sessions {
         on_exit: impl FnOnce(u32) + Send + 'static,
     ) -> Result<(), String> {
         let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| e.to_string())?;
-        let mut cmd = command(profile, cwd);
+        let mut cmd = command(profile, cwd, launcher);
         cmd.cwd(cwd);
         allow_ctrl_c();
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
@@ -271,6 +373,64 @@ mod tests {
     }
 
     #[test]
+    fn assistants_are_fixed_commands() {
+        assert!(assistant_script(Launcher::Claude).contains("Get-Command 'claude'"));
+        assert!(assistant_script(Launcher::Codex).contains("Get-Command 'codex'"));
+        assert!(serde_json::from_str::<Launcher>(r#""codex; rm -rf /""#).is_err());
+        assert_eq!(serde_json::from_str::<Launcher>(r#""claude""#).unwrap(), Launcher::Claude);
+        let cmd = command("", &std::env::temp_dir(), Some(Launcher::Codex));
+        let args: Vec<String> = cmd.get_argv().iter().map(|a| a.to_string_lossy().to_string()).collect();
+        if cfg!(windows) {
+            assert!(args.iter().any(|a| a == "-EncodedCommand"));
+        } else {
+            assert_eq!(args.last().unwrap(), "codex; exec \"$SHELL\" -l");
+        }
+    }
+
+    #[test]
+    fn merged_path_keeps_both_once() {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let a = format!("/a{sep}/b");
+        let b = format!("/B{sep}/c");
+        let merged = merge_path(std::ffi::OsStr::new(&a), std::ffi::OsStr::new(&b));
+        let list: Vec<_> = std::env::split_paths(&merged).collect();
+        assert_eq!(list, ["/a", "/b", "/c"].map(PathBuf::from));
+    }
+
+    /// An assistant that isn't installed leaves a working shell.
+    #[cfg(unix)]
+    #[test]
+    fn missing_assistant_falls_back_to_a_shell() {
+        if Launcher::Codex.installed() {
+            return; // would start the real one
+        }
+        let sessions = Sessions::default();
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        sessions
+            .start(3, "", Some(Launcher::Codex), &std::env::temp_dir(), 80, 24, move |_, b| { let _ = tx.send(b.to_vec()); }, |_| {})
+            .unwrap();
+        let mut out = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut sent = false;
+        while Instant::now() < deadline {
+            if let Ok(b) = rx.recv_timeout(Duration::from_millis(200)) {
+                out.extend(b);
+            }
+            if !sent && !out.is_empty() {
+                std::thread::sleep(Duration::from_millis(800));
+                sessions.write(3, "echo still-a-shell\r").unwrap();
+                sent = true;
+            }
+            if String::from_utf8_lossy(&out).matches("still-a-shell").count() >= 2 {
+                break;
+            }
+        }
+        let t = String::from_utf8_lossy(&out);
+        assert!(t.matches("still-a-shell").count() >= 2, "{t:?}");
+        sessions.close(3);
+    }
+
+    #[test]
     fn start_dir_falls_back_to_home() {
         let tmp = std::env::temp_dir();
         assert_eq!(start_dir(Some(&tmp.to_string_lossy())), tmp);
@@ -298,7 +458,7 @@ mod tests {
         let data = tx.clone();
         let dir = std::env::temp_dir();
         sessions
-            .start(1, "", &dir, 80, 24, move |_, b| { let _ = data.send(Some(b.to_vec())); }, move |_| { let _ = tx.send(None); })
+            .start(1, "", None, &dir, 80, 24, move |_, b| { let _ = data.send(Some(b.to_vec())); }, move |_| { let _ = tx.send(None); })
             .unwrap();
         let mut out = Vec::new();
         let (mut answered, mut echoed, mut exited, mut ended) = (false, false, false, false);
@@ -336,7 +496,7 @@ mod tests {
     fn close_kills_the_shell() {
         let sessions = Sessions::default();
         let (tx, rx) = mpsc::channel::<()>();
-        sessions.start(2, "", &std::env::temp_dir(), 80, 24, |_, _| {}, move |_| { let _ = tx.send(()); }).unwrap();
+        sessions.start(2, "", None, &std::env::temp_dir(), 80, 24, |_, _| {}, move |_| { let _ = tx.send(()); }).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         sessions.close(2);
         assert!(rx.recv_timeout(Duration::from_secs(15)).is_ok(), "pty-exit after close");

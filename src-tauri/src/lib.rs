@@ -93,8 +93,30 @@ fn profiles() -> Vec<pty::Profile> {
 }
 
 #[tauri::command]
-async fn pty_open(app: AppHandle, sessions: State<'_, pty::Sessions>, id: u32, profile: String, cwd: Option<String>, cols: u16, rows: u16) -> Result<(), String> {
-    sessions.open(app, id, &profile, cwd.as_deref(), cols, rows)
+#[allow(clippy::too_many_arguments)]
+async fn pty_open(app: AppHandle, sessions: State<'_, pty::Sessions>, id: u32, profile: String, launcher: Option<pty::Launcher>, cwd: Option<String>, cols: u16, rows: u16) -> Result<(), String> {
+    sessions.open(app, id, &profile, launcher, cwd.as_deref(), cols, rows)
+}
+
+#[derive(Serialize)]
+struct Assistant {
+    id: pty::Launcher,
+    installed: bool,
+}
+
+/// Claude Code and Codex CLI, and whether each is installed.
+#[tauri::command]
+async fn assistants() -> Vec<Assistant> {
+    tauri::async_runtime::spawn_blocking(|| pty::Launcher::ALL.iter().map(|&id| Assistant { id, installed: id.installed() }).collect())
+        .await
+        .unwrap_or_default()
+}
+
+/// A Windows notification (when an assistant finishes or asks for something).
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification().builder().title(title).body(body).show().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -240,11 +262,12 @@ pub fn run() {
             let _ = app.emit("open-dir", dir);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(PendingUpdate::default())
         .manage(pty::Sessions::default())
         .manage(StartDir(Mutex::new(dir_arg(&args))))
         .invoke_handler(tauri::generate_handler![
-            take_start_dir, app_info, profiles, pty_open, pty_write, pty_resize, pty_close,
+            take_start_dir, app_info, profiles, assistants, notify, pty_open, pty_write, pty_resize, pty_close,
             list_dir, places, parent_dir, fonts, open_path, reveal, check_update, install_update
         ])
         .run(tauri::generate_context!())

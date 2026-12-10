@@ -198,3 +198,14 @@ button.danger { color: #e5484d; }
 .muted { color: var(--muted); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--active); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+
+/* ---------- AI status ---------- */
+button.icon.ai { color: #d97757; font-size: 1.1em; }
+.tab .ai-ic { color: #d97757; flex: none; }
+.tab .st { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.tab .st.working { border: 2px solid var(--accent); border-right-color: transparent; width: 10px; height: 10px; animation: spin 0.8s linear infinite; }
+.tab .st.attention { background: #f5a524; box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.25); animation: pulse 1.2s ease-in-out infinite; }
+.tab .st.done { background: #3fb950; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(245, 165, 36, 0.05); } }
+code { font-family: Consolas, monospace; background: var(--hover); padding: 0 4px; border-radius: 4px; }

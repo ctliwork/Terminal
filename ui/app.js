@@ -22,6 +22,7 @@
     fontWeight: 'normal', fontWeightBold: 'bold', uiScale: 100,
     scheme: 'campbell', cursorStyle: 'bar', cursorBlink: true, padding: 6, gpu: true,
     profile: '', newTabDir: 'current', customDir: '', scrollback: 10000,
+    aiOpenIn: 'split', aiNotify: true, aiFixPrompt: '請幫我找出這個錯誤的原因並修正：',
     copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
     sideWidth: 240,
   };
@@ -132,6 +133,7 @@
   const panes = new Map(); // pty id -> pane
   let active = null; // the tab shown
   let seq = 0;
+  if (!T) window.__debug = { panes, tabs }; // for UI tests in a browser
 
   function decode(b64) {
     const bin = atob(b64);
@@ -150,19 +152,20 @@
     const tab = { id: ++seq, root: h('div', 'tabroot'), focus: null, title: '' };
     panesEl.appendChild(tab.root);
     tabs.push(tab);
-    const pane = createPane(tab, { profile: opts.profile || defaultProfile(), cwd: opts.cwd === undefined ? newTabDir() : opts.cwd });
+    const pane = createPane(tab, { profile: opts.profile || defaultProfile(), launcher: opts.launcher, cwd: opts.cwd === undefined ? newTabDir() : opts.cwd });
+    if (opts.queue) pane.queue = opts.queue;
     tab.root.appendChild(pane.el);
     showTab(tab);
     startPane(pane);
     return tab;
   }
 
-  function createPane(tab, { profile, cwd }) {
+  function createPane(tab, { profile, launcher, cwd }) {
     const id = ++seq;
     const el = h('div', 'pane');
     const host = h('div', 'xt-host');
     el.appendChild(host);
-    const pane = { id, tab, el, host, profile, cwd: cwd || '', title: '', alive: false, started: 0 };
+    const pane = { id, tab, el, host, profile, launcher: launcher || null, cwd: cwd || '', title: '', alive: false, started: 0, ai: 'idle', lastInput: 0, lastResize: 0 };
     el.style.flex = '1 1 0';
     el.addEventListener('mousedown', () => setFocus(pane), true);
     panes.set(id, pane);
@@ -190,10 +193,18 @@
     });
     // The folder the shell is in: OSC 9;9 (PowerShell, cmd, as Windows Terminal) and OSC 7 (fish, zsh, vte).
     xt.parser.registerOscHandler(9, (d) => {
-      if (!d.startsWith('9;')) return false;
-      setCwd(pane, d.slice(2).replace(/^"|"$/g, ''));
+      if (d.startsWith('9;')) setCwd(pane, d.slice(2).replace(/^"|"$/g, ''));
+      // OSC 9;<text> (iTerm2 style), as Claude Code and Codex send to notify.
+      else if (!/^\d+;/.test(d)) attention(pane, d);
       return true;
     });
+    // OSC 777;notify;<title>;<body> (rxvt / Ghostty style).
+    xt.parser.registerOscHandler(777, (d) => {
+      const [kind, title, ...body] = d.split(';');
+      if (kind === 'notify') attention(pane, [title, body.join(';')].filter(Boolean).join('：'));
+      return true;
+    });
+    xt.onBell(() => { if (!paneSeen(pane)) attention(pane, '終端機響鈴'); });
     xt.parser.registerOscHandler(7, (d) => {
       try {
         const u = new URL(d);
@@ -204,9 +215,14 @@
       return true;
     });
     xt.onTitleChange((t) => { pane.title = t || ''; renderTabs(); });
-    xt.onData((d) => pane.alive && invoke('pty_write', { id: pane.id, data: d }).catch(() => {}));
+    xt.onData((d) => {
+      if (!pane.alive) return;
+      // Focus reports aren't typing.
+      if (d !== '\x1b[I' && d !== '\x1b[O') { pane.lastInput = Date.now(); pane.inputSinceIdle = true; }
+      invoke('pty_write', { id: pane.id, data: d }).catch(() => {});
+    });
     xt.onBinary((d) => pane.alive && invoke('pty_write', { id: pane.id, data: d }).catch(() => {}));
-    xt.onResize(({ cols, rows }) => pane.alive && invoke('pty_resize', { id: pane.id, cols, rows }).catch(() => {}));
+    xt.onResize(({ cols, rows }) => { pane.lastResize = Date.now(); if (pane.alive) invoke('pty_resize', { id: pane.id, cols, rows }).catch(() => {}); });
     xt.onSelectionChange(() => { if (settings.copyOnSelect && xt.hasSelection()) copyText(xt.getSelection()); });
     xt.textarea?.addEventListener('focus', () => setFocus(pane));
     attachMouse(pane);
@@ -214,7 +230,7 @@
     fitPane(pane);
     pane.alive = true;
     pane.started = Date.now();
-    invoke('pty_open', { id: pane.id, profile: pane.profile, cwd: pane.cwd || null, cols: xt.cols, rows: xt.rows })
+    invoke('pty_open', { id: pane.id, profile: pane.profile, launcher: pane.launcher, cwd: pane.cwd || null, cols: xt.cols, rows: xt.rows })
       .catch((err) => { pane.alive = false; xt.write(`\r\n\x1b[31m無法啟動 Shell：${err}\x1b[0m\r\n`); showEnded(pane); });
     setFocus(pane);
     if (pane.tab === active) focusTerm(pane);
@@ -259,6 +275,7 @@
 
   function setFocus(pane) {
     if (!pane) return;
+    if (pane.ai === 'attention' || pane.ai === 'done') setAi(pane, 'idle');
     const changed = pane.tab.focus !== pane;
     pane.tab.focus = pane;
     $$('.pane', pane.tab.root).forEach((e) => e.classList.toggle('focus', e === pane.el));
@@ -288,6 +305,7 @@
     const p = tab.focus || panesIn(tab)[0];
     if (!p) return 'Terminal';
     const prof = profileOf(p.profile).name;
+    if (p.launcher) return p.cwd ? `${AI[p.launcher].name} — ${baseName(p.cwd)}` : AI[p.launcher].name;
     const t = (p.title || '').trim();
     // Shells that set a real title (vim, ssh, bash prompts) keep it; an exe path isn't one.
     if (t && !/\.exe$/i.test(t) && !/^(Windows PowerShell|命令提示字元|Command Prompt|Administrator:)/i.test(t)) return t;
@@ -301,7 +319,11 @@
       el.setAttribute('role', 'tab');
       const title = tabTitle(tab);
       const n = panesIn(tab).length;
-      el.title = `${title}${tab.focus?.cwd ? `\n${tab.focus.cwd}` : ''}${n > 1 ? `\n${n} 個窗格` : ''}`;
+      const state = tabState(tab);
+      const aiTitle = tab.focus?.launcher && tab.focus.title ? `\n${tab.focus.title}` : '';
+      el.title = `${title}${aiTitle}${tab.focus?.cwd ? `\n${tab.focus.cwd}` : ''}${n > 1 ? `\n${n} 個窗格` : ''}${state ? `\n${AI_LABEL[state]}` : ''}`;
+      if (state) el.appendChild(h('span', `st ${state}`));
+      else if (panesIn(tab).some((p) => p.launcher)) el.appendChild(h('span', 'ai-ic', AI[panesIn(tab).find((p) => p.launcher).launcher].icon));
       el.appendChild(h('span', 'tt', title));
       const x = h('span', 'x', '✕');
       x.title = '關閉分頁';
@@ -384,7 +406,7 @@
   }
 
   // Splits the focused pane: `row` puts the new one on the right, `col` below.
-  function split(dir, pane = focusPane()) {
+  function split(dir, pane = focusPane(), opts = {}) {
     if (!pane) return;
     const tab = pane.tab;
     const box = h('div', `split ${dir}`);
@@ -393,7 +415,8 @@
     pane.el.style.flex = '1 1 0';
     const kind = settings.newTabDir;
     const cwd = kind === 'home' ? null : kind === 'custom' && settings.customDir.trim() ? settings.customDir.trim() : pane.cwd || side.root || null;
-    const other = createPane(tab, { profile: pane.profile, cwd });
+    const other = createPane(tab, { profile: pane.profile, launcher: opts.launcher, cwd: opts.cwd || cwd });
+    if (opts.queue) other.queue = opts.queue;
     const divider = h('div', 'divider');
     box.append(pane.el, divider, other.el);
     attachDivider(divider, box, dir);
@@ -461,14 +484,133 @@
     pane.xt.write('\r\n');
     pane.alive = true;
     pane.started = Date.now();
-    invoke('pty_open', { id: pane.id, profile: pane.profile, cwd: pane.cwd || null, cols: pane.xt.cols, rows: pane.xt.rows })
+    invoke('pty_open', { id: pane.id, profile: pane.profile, launcher: pane.launcher, cwd: pane.cwd || null, cols: pane.xt.cols, rows: pane.xt.rows })
       .catch((err) => { pane.alive = false; pane.xt.write(`\r\n無法啟動 Shell：${err}\r\n`); showEnded(pane); });
     focusTerm(pane);
   }
 
+
+  // ---------- AI assistants (Claude Code, Codex CLI) ----------
+  const AI = {
+    claude: { name: 'Claude Code', short: 'Claude', icon: '✳' },
+    codex: { name: 'Codex', short: 'Codex', icon: '◎' },
+  };
+  let assistants = [{ id: 'claude', installed: true }, { id: 'codex', installed: true }];
+  const AI_LABEL = { working: '工作中', attention: '需要你回應', done: '已完成' };
+
+  // Opens an assistant in `cwd`: beside the focused pane, or in a new tab.
+  function openAssistant(launcher, { cwd, queue, where = settings.aiOpenIn } = {}) {
+    const dir = cwd || focusPane()?.cwd || side.root || null;
+    const pane = focusPane();
+    if (where === 'split' && pane) split('row', pane, { launcher, cwd: dir, queue });
+    else newTab({ launcher, cwd: dir, queue, profile: defaultProfile() });
+  }
+
+  // The assistant pane to send things to: the focused one, one in this tab, then any.
+  function assistantPane(launcher) {
+    const ok = (p) => p.alive && p.launcher && (!launcher || p.launcher === launcher);
+    const f = focusPane();
+    if (f && ok(f)) return f;
+    return (active && panesIn(active).find(ok)) || [...panes.values()].find(ok) || null;
+  }
+
+  // Text for an assistant: typed into its prompt (as a paste, so line breaks
+  // don't send it), then sent with Enter when `submit`.
+  function sendToAssistant(text, { launcher = 'claude', submit = true } = {}) {
+    const target = assistantPane(launcher);
+    // A new assistant gets the text once it has started, without Enter: its
+    // first screen may be a question (such as trusting the folder) to answer first.
+    if (!target) { openAssistant(launcher, { queue: { text, submit: false } }); return; }
+    if (target.tab !== active) showTab(target.tab);
+    setFocus(target);
+    deliver(target, { text, submit });
+  }
+  function deliver(pane, { text, submit }) {
+    pane.lastInput = Date.now();
+    pane.inputSinceIdle = true;
+    pane.xt.paste(text);
+    if (submit) setTimeout(() => sendText(pane, '\r'), 200);
+    focusTerm(pane);
+  }
+
+  // A file for the assistant: @path, relative to its folder when inside it.
+  function mentionPath(path, pane) {
+    let p = path;
+    const base = pane.cwd ? pane.cwd.replace(/[\\/]+$/, '') : '';
+    if (base && (p.toLowerCase().startsWith(base.toLowerCase() + '\\') || p.startsWith(base + '/'))) p = p.slice(base.length + 1);
+    return /\s/.test(p) ? `@"${p}"` : `@${p}`;
+  }
+
+  // Working or not, from what the assistant prints: its screen keeps
+  // changing while it works (spinner, streamed text) and goes still when it
+  // is done or waiting for an answer. Echoes of typing and redraws after a
+  // resize don't count.
+  function activity(pane) {
+    if (!pane.launcher) return;
+    // Text waiting for a new assistant goes in once its first screen has settled.
+    if (pane.queue) {
+      clearTimeout(pane.queueTimer);
+      pane.queueTimer = setTimeout(() => {
+        const q = pane.queue;
+        pane.queue = null;
+        if (q && pane.alive) deliver(pane, q);
+      }, 1500);
+    }
+    const now = Date.now();
+    if (now - pane.lastInput < 350 || now - pane.lastResize < 800) return;
+    if (pane.ai !== 'working') {
+      pane.workStart = now;
+      setAi(pane, 'working');
+    }
+    clearTimeout(pane.quietTimer);
+    pane.quietTimer = setTimeout(() => quiet(pane), 2500);
+  }
+  function quiet(pane) {
+    if (!pane.alive || pane.ai !== 'working') return;
+    const worked = pane.inputSinceIdle && Date.now() - pane.workStart > 3000;
+    pane.inputSinceIdle = false;
+    if (worked && !paneSeen(pane)) attention(pane, `${AI[pane.launcher].name} 已停止輸出：可能已完成，或在等待你的回應。`, 'done');
+    else setAi(pane, 'idle');
+  }
+  function paneSeen(pane) {
+    return document.hasFocus() && pane.tab === active && $('#settings').hidden;
+  }
+  // Something wants the user: marks the tab, and when it isn't in view,
+  // a Windows notification and a flashing taskbar button.
+  function attention(pane, message, state = 'attention') {
+    if (paneSeen(pane) && pane === focusPane()) { setAi(pane, 'idle'); return; }
+    setAi(pane, state);
+    if (!settings.aiNotify) return;
+    const who = pane.launcher ? AI[pane.launcher].name : profileOf(pane.profile).name;
+    const where = pane.cwd ? baseName(pane.cwd) : '';
+    invoke('notify', { title: where ? `${who} · ${where}` : who, body: message || '需要你注意' }).catch(() => {});
+    appWindow?.requestUserAttention?.(2)?.catch?.(() => {});
+  }
+  function setAi(pane, state) {
+    if (pane.ai === state) return;
+    pane.ai = state;
+    renderTabs();
+  }
+  function tabState(tab) {
+    const st = panesIn(tab).map((p) => p.ai);
+    return st.includes('attention') ? 'attention' : st.includes('done') ? 'done' : st.includes('working') ? 'working' : '';
+  }
+
+  function assistantMenuItems(cwd) {
+    return assistants.map((a) => ({
+      label: `${AI[a.id].icon} ${AI[a.id].name}${a.installed ? '' : '（未安裝）'}`,
+      key: a.id === 'claude' ? 'Ctrl+Shift+A' : '',
+      run: () => openAssistant(a.id, { cwd }),
+    }));
+  }
+
   listen('pty-data', (e) => {
     const { id, data } = e.payload;
-    panes.get(id)?.xt?.write(decode(data));
+    const pane = panes.get(id);
+    if (!pane?.xt) return;
+    const bytes = decode(data);
+    pane.xt.write(bytes);
+    activity(pane, bytes.length);
   });
   listen('pty-exit', (e) => {
     const pane = panes.get(e.payload);
@@ -545,6 +687,12 @@
       { label: '貼上', key: 'Ctrl+V', run: () => pasteInto(pane) },
       { label: '全選', run: () => pane.xt.selectAll() },
       '-',
+      ...assistants.map((a) => ({
+        label: `${AI[a.id].icon} 交給 ${AI[a.id].name} 修正`, disabled: !sel || pane.launcher === a.id,
+        run: () => askToFix(pane.xt.getSelection(), a.id, pane),
+      })),
+      { label: `${AI.claude.icon} 在旁邊開 Claude Code`, run: () => { setFocus(pane); openAssistant('claude', { cwd: pane.cwd, where: 'split' }); } },
+      '-',
       { label: '搜尋…', key: 'Ctrl+Shift+F', run: openSearch },
       { label: '清除畫面', key: 'Ctrl+Shift+K', run: () => pane.xt.clear() },
       '-',
@@ -556,7 +704,7 @@
 
   function tabMenu(ev, tab) {
     showMenu(ev.clientX, ev.clientY, [
-      { label: '複製分頁', run: () => newTab({ profile: tab.focus?.profile, cwd: tab.focus?.cwd || null }) },
+      { label: '複製分頁', run: () => newTab({ profile: tab.focus?.profile, launcher: tab.focus?.launcher, cwd: tab.focus?.cwd || null }) },
       { label: '向右分割', run: () => { showTab(tab); split('row'); } },
       { label: '向下分割', run: () => { showTab(tab); split('col'); } },
       '-',
@@ -565,14 +713,23 @@
     ]);
   }
 
+  // Selected output (an error, a failing test) for the assistant to fix.
+  function askToFix(text, launcher, from) {
+    const where = from?.cwd ? `\n（在 ${from.cwd} 執行 ${profileOf(from.profile).name}）` : '';
+    sendToAssistant(`${settings.aiFixPrompt}${where}\n\n\`\`\`\n${text.trim()}\n\`\`\`\n`, { launcher });
+  }
+
   function profileMenu(x, y) {
     showMenu(x, y, [
+      ...assistantMenuItems(),
+      '-',
       ...profiles.map((p, i) => ({ label: p.name + (p.id === defaultProfile() ? '（預設）' : ''), key: i < 9 ? `Ctrl+Shift+${i + 1}` : '', run: () => newTab({ profile: p.id }) })),
       '-',
       { label: '設定', key: 'Ctrl+,', run: openSettings },
     ]);
   }
   $('#new-tab').addEventListener('click', () => newTab());
+  $('#new-ai').addEventListener('click', (ev) => { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, assistantMenuItems()); });
   $('#new-tab-menu').addEventListener('click', (ev) => { const r = ev.currentTarget.getBoundingClientRect(); profileMenu(r.left, r.bottom + 4); });
   $('#tabbar').addEventListener('dblclick', (ev) => { if (ev.target.id === 'tabbar' || ev.target.id === 'tabs' || ev.target.classList.contains('spacer')) newTab(); });
   $('#open-settings').addEventListener('click', () => openSettings());
@@ -644,6 +801,9 @@
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'f') openSearch();
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'k') focusPane()?.xt.clear();
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'e') toggleSidebar();
+    else if (ctrl && ev.shiftKey && !ev.altKey && k === 'a') openAssistant('claude');
+    // Shift+Enter: a new line in Claude Code / Codex's prompt (Ctrl+J), not send.
+    else if (ev.key === 'Enter' && ev.shiftKey && !ctrl && !ev.altKey && !inField && !ev.isComposing && focusPane()?.launcher) sendText(focusPane(), '\n');
     else if (ctrl && !ev.altKey && (ev.key === ',' || ev.code === 'Comma')) openSettings();
     else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Equal' || ev.code === 'NumpadAdd')) setZoom(zoom + 1);
     else if (ctrl && !ev.altKey && !ev.shiftKey && (ev.code === 'Minus' || ev.code === 'NumpadSubtract')) setZoom(zoom - 1);
@@ -771,6 +931,7 @@
   }
   function insertPath(paths, pane = focusPane()) {
     if (!pane?.alive) return;
+    if (pane.launcher) { pane.xt.paste(paths.map((p) => mentionPath(p, pane)).join(' ') + ' '); focusTerm(pane); return; }
     const kind = shellKind(pane.profile);
     sendText(pane, paths.map((p) => quotePath(p, kind)).join(' ') + ' ');
     focusTerm(pane);
@@ -812,6 +973,7 @@
       ...(e.dir ? [
         { label: '在終端機切換到此資料夾', key: '按兩下', disabled: !pane?.alive, run: () => cdHere(e.path) },
         { label: '在新分頁開啟', run: () => newTab({ cwd: e.path }) },
+        ...assistants.map((a) => ({ label: `${AI[a.id].icon} 在此開 ${AI[a.id].name}`, run: () => openAssistant(a.id, { cwd: e.path }) })),
         { label: '在向右分割的窗格開啟', disabled: !pane, run: () => { const old = settings.newTabDir; settings.newTabDir = 'custom'; const c = settings.customDir; settings.customDir = e.path; split('row'); settings.newTabDir = old; settings.customDir = c; } },
         { label: '設為檔案總覽的根目錄', run: () => side.setRoot(e.path) },
         '-',
@@ -820,6 +982,10 @@
         '-',
       ]),
       { label: '把路徑貼到終端機', disabled: !pane?.alive, run: () => insertPath([e.path]) },
+      ...assistants.map((a) => ({
+        label: `${AI[a.id].icon} 加入 ${AI[a.id].name} 對話（@）`, disabled: !assistantPane(a.id),
+        run: () => { const t = assistantPane(a.id); if (t) { if (t.tab !== active) showTab(t.tab); setFocus(t); insertPath([e.path], t); } },
+      })),
       { label: '拷貝路徑', run: () => copyText(e.path) },
       { label: '拷貝名稱', run: () => copyText(e.name || baseName(e.path)) },
       { label: isWin ? '在檔案總管中顯示' : '在檔案管理員中顯示', run: () => invoke('reveal', { path: e.path }).catch(() => {}) },
@@ -1107,13 +1273,16 @@
     const n = panes.size;
     if (settings.confirmClose && (tabs.length > 1 || n > 1) && !confirm(`要關閉 ${tabs.length} 個分頁（${n} 個終端機）嗎？`)) ev.preventDefault();
   });
-  window.addEventListener('focus', () => { if ($('#settings').hidden && !document.activeElement?.closest?.('#sidebar, #searchbar')) focusTerm(); });
+  window.addEventListener('focus', () => {
+    const p = focusPane();
+    if (p && (p.ai === 'attention' || p.ai === 'done')) setAi(p, 'idle'); if ($('#settings').hidden && !document.activeElement?.closest?.('#sidebar, #searchbar')) focusTerm(); });
 
   // ---------- start ----------
   (async () => {
     try { info = await invoke('app_info'); isWin = info.os === 'windows'; } catch {}
     $('#about-version').textContent = info.version ? `版本 ${info.version}` : '';
     profiles = await invoke('profiles').catch(() => []);
+    assistants = await invoke('assistants').catch(() => assistants);
     fillOtherSelects();
     bindSettings();
     applySettings();
@@ -1142,20 +1311,29 @@
         switch (cmd) {
           case 'app_info': return { version: '0.1.0-dev', os: 'linux', windows_build: 0 };
           case 'profiles': return [{ id: 'default', name: 'bash' }, { id: 'zsh', name: 'zsh' }];
+          case 'assistants': return [{ id: 'claude', installed: true }, { id: 'codex', installed: false }];
           case 'take_start_dir': return '/home/demo';
           case 'fonts': return [{ family: 'DejaVu Sans Mono', mono: true }, { family: 'Liberation Mono', mono: true }, { family: 'Noto Sans CJK TC', mono: false }];
           case 'places': return [{ name: '家目錄', path: '/home/demo' }, { name: '/', path: '/' }];
           case 'parent_dir': return a.path.replace(/\/[^/]+$/, '') || '/';
           case 'list_dir': return (fake[a.path] || []).filter((e) => a.showHidden || !e[2]).map(([name, dir, hid]) => ({ name, dir: !!dir, hidden: !!hid, path: `${a.path}/${name}`, size: 1234, modified: 1765000000 }));
           case 'pty_open':
-            lines[a.id] = { buf: '', cwd: a.cwd || '/home/demo' };
-            setTimeout(() => emit('pty-data', { id: a.id, data: enc(`Welcome to Terminal (browser preview)\r\n${prompt(a.id)}`) }), 30);
+            lines[a.id] = { buf: '', cwd: a.cwd || '/home/demo', ai: a.launcher };
+            if (a.launcher) setTimeout(() => emit('pty-data', { id: a.id, data: enc(`\x1b[38;5;209m✳ Welcome to ${a.launcher === 'claude' ? 'Claude Code' : 'Codex'}\x1b[0m (preview)\r\n  cwd: ${lines[a.id].cwd}\r\n\r\n> `) }), 30);
+            else setTimeout(() => emit('pty-data', { id: a.id, data: enc(`Welcome to Terminal (browser preview)\r\n${prompt(a.id)}`) }), 30);
             return null;
           case 'pty_write': {
             const l = lines[a.id];
             let out = '';
             for (const ch of a.data) {
-              if (ch === '\r') {
+              if (ch === '\r' && l.ai) {
+                const ask = l.buf; l.buf = '';
+                let n = 0;
+                const spin = setInterval(() => {
+                  emit('pty-data', { id: a.id, data: enc(`\r\x1b[K${'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[n++ % 10]} Thinking… ${n}`) });
+                  if (n > 40) { clearInterval(spin); emit('pty-data', { id: a.id, data: enc(`\r\x1b[K● Done: ${ask.slice(0, 40).replace(/\s+/g, ' ')}\r\n\r\n> `) }); }
+                }, 100);
+              } else if (ch === '\r') {
                 const m = /^cd '?([^']*)'?$/.exec(l.buf.trim());
                 if (m) l.cwd = m[1];
                 else if (l.buf.trim() === 'ls') out += '\r\n' + (fake[l.cwd] || []).map((e) => e[0]).join('  ');
