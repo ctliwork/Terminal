@@ -29,10 +29,13 @@ jobs:
       - name: Build installer
         shell: bash
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      # Optional: the account's artifact storage can be full; the build itself is the check.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: Terminal-installer
           path: src-tauri/target/release/bundle/nsis/*.exe
+          retention-days: 3
 
   linux:
     runs-on: ubuntu-24.04
