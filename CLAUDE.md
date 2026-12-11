@@ -2,6 +2,13 @@
 
 Rust (Tauri 2) terminal for Windows with a file sidebar. Read README.md first.
 
+## Git
+
+- Work directly on `main`: commit and push to `main`. Don't create feature branches or pull requests.
+- Releases: run the `release.yml` workflow on `main` (manual dispatch) when asked to release.
+
+## Code
+
 - `src-tauri/src/pty.rs`: shells in ConPTY; PowerShell/cmd report their folder with OSC 9;9 so the sidebar follows `cd`.
 - `ui/app.js`: one file, no build step; xterm.js and addons are vendored in `ui/vendor/xterm` (6.0.0).
   Opening `ui/index.html` in a browser uses the built-in mock backend (bottom of app.js) for quick UI checks.
