@@ -60,11 +60,14 @@ body.no-side #sidebar, body.no-side #side-resizer { display: none; }
 /* The sidebar, as File Explorer's navigation pane: Home, OneDrive, Quick
    Access pins, This PC and its drives; folders open in place. */
 #nav { flex: 1; min-height: 0; overflow: auto; padding: 2px 4px 8px; outline: none; }
+#nav .node { height: calc(28px * var(--ui-scale)); }
 #nav .node.active { background: color-mix(in srgb, var(--accent) 20%, transparent); font-weight: 600; }
 #nav:focus .node.sel { background: var(--accent); color: var(--accent-fg); }
 .nav-sep { height: 1px; background: var(--line); margin: 6px 8px; }
 .node .tw svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.8; vertical-align: middle; }
 .node .tw.none { visibility: hidden; }
+/* Home and the pins show no arrow in Explorer: only while open or pointed at. */
+.node.flat:not(.open):not(:hover) .tw { visibility: hidden; }
 .node .ic { display: grid; place-items: center; height: 16px; }
 .node .ic img { width: 16px; height: 16px; display: block; }
 .node .pin { margin-left: auto; width: 11px; height: 11px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.1; stroke-linejoin: round; }

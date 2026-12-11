@@ -6,12 +6,15 @@
 use serde::Serialize;
 use std::path::PathBuf;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 pub struct Place {
     pub label: String,
+    /// A folder, or for a shell place (`shell`) its `shell:::{CLSID}` name.
     pub path: String,
     /// home, desktop, doc, download, photo, music, video, folder, cloud, drive
     pub icon: String,
+    /// Not a folder (Gallery, Recycle Bin, Network): Explorer opens it.
+    pub shell: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -23,11 +26,19 @@ pub struct Places {
     pub drives: Vec<Place>,
     /// The name This PC has ("本機" on Windows, the host name elsewhere).
     pub pc: String,
+    /// What Explorer calls Home ("常用"); the home folder's name elsewhere.
+    pub home_label: String,
+    /// Explorer's other top-level places, where Windows has them.
+    pub gallery: Option<Place>,
+    pub network: Option<Place>,
+    /// "Linux" and the WSL distributions under it.
+    pub linux: Option<Place>,
+    pub distros: Vec<Place>,
 }
 
 fn place(label: &str, path: Option<PathBuf>, icon: &str) -> Option<Place> {
     let path = path?;
-    path.is_dir().then(|| Place { label: label.into(), path: path.to_string_lossy().into_owned(), icon: icon.into() })
+    path.is_dir().then(|| Place { label: label.into(), path: path.to_string_lossy().into_owned(), icon: icon.into(), shell: false })
 }
 
 pub fn places() -> Places {
@@ -53,7 +64,54 @@ pub fn places() -> Places {
     #[cfg(windows)]
     let favorites: Vec<Place> = favorites.into_iter().map(|p| Place { label: win::display_name(&p.path).unwrap_or(p.label), ..p }).collect();
     let pinned = quick_access(&favorites).unwrap_or(favorites);
-    Places { home: home.to_string_lossy().into_owned(), cloud: cloud(), pinned, drives: drives(), pc: pc_name() }
+    let home_label = home.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "家目錄".into());
+    let mut out = Places {
+        home: home.to_string_lossy().into_owned(),
+        cloud: cloud(),
+        pinned,
+        drives: drives(),
+        pc: pc_name(),
+        home_label,
+        gallery: None,
+        network: None,
+        linux: None,
+        distros: Vec::new(),
+    };
+    #[cfg(windows)]
+    {
+        let shell_place = |clsid: &str, icon: &str| {
+            let path = format!("shell:::{{{clsid}}}");
+            win::display_name(&path).map(|label| Place { label, path, icon: icon.into(), shell: true })
+        };
+        if let Some(name) = win::display_name(&format!("shell:::{{{HOME_CLSID}}}")) {
+            out.home_label = name;
+        }
+        out.gallery = shell_place(GALLERY_CLSID, "gallery");
+        out.network = shell_place(NETWORK_CLSID, "network");
+        out.distros = win::wsl_distros()
+            .into_iter()
+            .map(|d| Place { path: format!(r"\\wsl.localhost\{d}"), label: d, icon: "linux".into(), shell: false })
+            .collect(); // not checked: touching the share starts the distribution
+        if !out.distros.is_empty() {
+            out.linux = shell_place(LINUX_CLSID, "linux").map(|p| Place { shell: false, ..p });
+        }
+    }
+    out
+}
+
+pub const HOME_CLSID: &str = "f874310e-b6b7-47dc-bc84-b9e6b38f5903";
+#[cfg_attr(not(windows), allow(dead_code))]
+const GALLERY_CLSID: &str = "e88865ea-0e1c-4e20-9aa6-edcd0212c87c";
+#[cfg_attr(not(windows), allow(dead_code))]
+const NETWORK_CLSID: &str = "F02C1A0D-BE21-4350-88B0-7367FC96EF3C";
+#[cfg_attr(not(windows), allow(dead_code))]
+const LINUX_CLSID: &str = "B2B4A4D1-2754-4140-A2EB-9A76D9D7CDC6";
+
+/// `shell:::{CLSID}`: a shell place Explorer may be asked to open.
+pub fn is_shell_place(path: &str) -> bool {
+    path.strip_prefix("shell:::{")
+        .and_then(|r| r.strip_suffix('}'))
+        .is_some_and(|g| g.len() == 36 && g.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
 }
 
 #[cfg(windows)]
@@ -71,9 +129,9 @@ fn quick_access(known: &[Place]) -> Option<Vec<Place>> {
     Some(
         items
             .into_iter()
-            .map(|(path, label)| {
+            .map(|(path, label, shell)| {
                 let icon = known.iter().find(|k| k.path.eq_ignore_ascii_case(&path)).map_or("folder", |k| k.icon.as_str());
-                Place { label, icon: icon.into(), path }
+                Place { label, icon: icon.into(), path, shell }
             })
             .collect(),
     )
@@ -96,7 +154,7 @@ fn cloud() -> Vec<Place> {
         let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // Work folders are already named "OneDrive - <org>".
         let label = if personal && !folder.contains(" - ") { "OneDrive - 個人".to_string() } else { folder };
-        out.push(Place { label, path, icon: "cloud".into() });
+        out.push(Place { label, path, icon: "cloud".into(), shell: false });
     }
     out
 }
@@ -136,13 +194,13 @@ fn drives() -> Vec<Place> {
                 _ => "本機磁碟",
             };
             let label = if label.is_empty() { fallback.to_string() } else { label };
-            Place { label: format!("{label} ({letter}:)"), path: root, icon: "drive".into() }
+            Place { label: format!("{label} ({letter}:)"), path: root, icon: "drive".into(), shell: false }
         })
         .collect()
 }
 #[cfg(not(windows))]
 fn drives() -> Vec<Place> {
-    vec![Place { label: "/".into(), path: "/".into(), icon: "drive".into() }]
+    vec![Place { label: "/".into(), path: "/".into(), icon: "drive".into(), shell: false }]
 }
 
 /// The icon Windows shows for `path` (a file, folder, drive or a shell place
@@ -191,7 +249,7 @@ mod win {
     use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
     use windows::Win32::UI::Shell::{
         BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIGDN,
-        SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+        SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
     };
 
     pub fn wide(s: &str) -> Vec<u16> {
@@ -235,7 +293,9 @@ mod win {
 
     /// The folders pinned to Quick Access, in Explorer's order; frequent
     /// (unpinned) folders are left out, as in Explorer's navigation pane.
-    pub fn quick_access() -> Option<Vec<(String, String)>> {
+    /// (path, label, shell): a shell place (the Recycle Bin...) comes as
+    /// its `shell:::{CLSID}` name.
+    pub fn quick_access() -> Option<Vec<(String, String, bool)>> {
         let _com = Com::new();
         unsafe {
             let root = item("shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}")?;
@@ -257,15 +317,52 @@ mod win {
                         }
                     }
                 }
-                let Some(path) = name(&it, SIGDN_FILESYSPATH) else { continue }; // Gallery, Network...
-                if !std::path::Path::new(&path).is_dir() {
-                    continue;
+                let Some(label) = name(&it, SIGDN_NORMALDISPLAY) else { continue };
+                match name(&it, SIGDN_FILESYSPATH) {
+                    Some(path) if std::path::Path::new(&path).is_dir() => out.push((path, label, false)),
+                    Some(_) => {} // a pinned file, or gone
+                    None => {
+                        // A shell place: "::{CLSID}" for the Recycle Bin and the like.
+                        let parsing = name(&it, SIGDN_DESKTOPABSOLUTEPARSING).unwrap_or_default();
+                        let path = format!("shell:{parsing}");
+                        if super::is_shell_place(&path) {
+                            out.push((path, label, true));
+                        }
+                    }
                 }
-                let label = name(&it, SIGDN_NORMALDISPLAY).unwrap_or_else(|| path.clone());
-                out.push((path, label));
             }
             Some(out)
         }
+    }
+
+    /// The WSL distributions, by name, as registered for this user.
+    pub fn wsl_distros() -> Vec<String> {
+        use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ};
+        let mut out = Vec::new();
+        unsafe {
+            let mut key = HKEY::default();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Lxss"), None, KEY_READ, &mut key).is_err() {
+                return out;
+            }
+            for i in 0..64 {
+                let mut sub = [0u16; 128];
+                let mut len = sub.len() as u32;
+                if RegEnumKeyExW(key, i, Some(windows::core::PWSTR(sub.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                    break;
+                }
+                let mut buf = [0u16; 260];
+                let mut size = (buf.len() * 2) as u32;
+                let ok = RegGetValueW(key, PCWSTR(sub.as_ptr()), windows::core::w!("DistributionName"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut size));
+                if ok.is_ok() {
+                    let name = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]);
+                    if !name.is_empty() && !name.starts_with("docker-desktop") {
+                        out.push(name);
+                    }
+                }
+            }
+            let _ = RegCloseKey(key);
+        }
+        out
     }
 
     /// The icon the shell shows for `path`, as a PNG data URL.
@@ -324,6 +421,13 @@ mod tests {
         assert!(!p.home.is_empty());
         assert!(!p.drives.is_empty());
         assert!(p.pinned.iter().all(|q| std::path::Path::new(&q.path).is_dir()));
+    }
+
+    #[test]
+    fn only_clsid_shell_places_open() {
+        assert!(super::is_shell_place("shell:::{645FF040-5081-101B-9F08-00AA002F954E}"));
+        assert!(!super::is_shell_place("shell:::{645FF040-5081-101B-9F08-00AA002F954E} & calc"));
+        assert!(!super::is_shell_place("shell:startup"));
     }
 
     #[test]

@@ -900,6 +900,11 @@
   const navEl = $('#nav');
   const PC = '::pc';
   const PC_ICON = 'shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}';
+  const HOME_ICON = 'shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}';
+  const LINUX = '::linux';
+  const LINUX_ICON = 'shell:::{B2B4A4D1-2754-4140-A2EB-9A76D9D7CDC6}';
+  // Rows that only group others (This PC, Linux): they open, nothing more.
+  const virt = (path) => path === PC || path === LINUX;
   const SEP = () => (isWin ? '\\' : '/');
   const joinPath = (a, b) => (/[\\/]$/.test(a) ? a + b : a + SEP() + b);
   const under = (p, root) => { const a = normPath(p), r = normPath(root); return a === r || a.startsWith(r + SEP()) || (r === '' && a.startsWith('/')); };
@@ -916,15 +921,28 @@
       const P = this.places;
       if (!P) return;
       const frag = document.createDocumentFragment();
-      await this.add(frag, { path: P.home, name: baseName(P.home) || P.home, kind: 'home', dir: true }, 0);
-      for (const c of P.cloud || []) await this.add(frag, { path: c.path, name: c.label, kind: 'cloud', dir: true }, 0);
+      const shellRow = (p, kind, pinned = false) => this.add(frag, { path: p.path, name: p.label, kind, icon: p.path, shell: true }, 0, { flat: true, pinned, top: p.path });
+      // As in Explorer: Home and Gallery, OneDrive, the Quick Access pins,
+      // then This PC, Network and Linux.
+      await this.add(frag, { path: P.home, name: P.home_label || baseName(P.home), kind: 'home', icon: isWin ? HOME_ICON : undefined, dir: true }, 0, { flat: true, top: P.home });
+      if (P.gallery) await shellRow(P.gallery, 'gallery');
+      for (const c of P.cloud || []) await this.add(frag, { path: c.path, name: c.label, kind: 'cloud', dir: true }, 0, { top: c.path });
       if (P.pinned?.length) {
         frag.appendChild(h('div', 'nav-sep'));
-        for (const f of P.pinned) await this.add(frag, { path: f.path, name: f.label, kind: 'pin', dir: true }, 0, true);
+        for (const f of P.pinned) {
+          if (f.shell) await shellRow(f, 'pin', true);
+          else await this.add(frag, { path: f.path, name: f.label, kind: 'pin', dir: true }, 0, { flat: true, pinned: true, top: f.path });
+        }
       }
       frag.appendChild(h('div', 'nav-sep'));
       await this.add(frag, { path: PC, name: P.pc || '本機', kind: 'pc', icon: PC_ICON, dir: true }, 0);
-      if (this.isOpen(PC)) for (const d of P.drives || []) await this.add(frag, { path: d.path, name: d.label, kind: 'drive', dir: true }, 1);
+      if (this.isOpen(PC)) for (const d of P.drives || []) await this.add(frag, { path: d.path, name: d.label, kind: 'drive', dir: true }, 1, { top: d.path });
+      if (P.network) await shellRow(P.network, 'network');
+      if (P.linux) {
+        await this.add(frag, { path: LINUX, name: P.linux.label, kind: 'linux', icon: LINUX_ICON, dir: true }, 0);
+        // The penguin for each distribution: asking for its own icon would start it.
+        if (this.isOpen(LINUX)) for (const d of P.distros || []) await this.add(frag, { path: d.path, name: d.label, kind: 'linux', icon: LINUX_ICON, dir: true }, 1, { top: d.path });
+      }
       const scroll = navEl.scrollTop;
       const sel = $('.node.sel', navEl)?.dataset.path;
       navEl.textContent = '';
@@ -932,31 +950,32 @@
       navEl.scrollTop = scroll;
       if (sel) $$('.node', navEl).find((n) => n.dataset.path === sel)?.classList.add('sel');
       this.mark();
-      if (scrollToActive) $$('.node.active', navEl).pop()?.scrollIntoView({ block: 'nearest' });
+      if (scrollToActive) $('.node.active', navEl)?.scrollIntoView({ block: 'nearest' });
     },
-    async add(container, e, depth, pinned = false) {
+    async add(container, e, depth, opts = {}) {
       const open = e.dir && this.isOpen(e.path);
-      const row = h('div', `node${e.dir ? ' dir' : ''}${e.hidden ? ' hid' : ''}${open ? ' open' : ''}`);
+      const row = h('div', `node${e.dir ? ' dir' : ''}${e.hidden ? ' hid' : ''}${open ? ' open' : ''}${opts.flat ? ' flat' : ''}`);
       row.setAttribute('role', 'treeitem');
       row.dataset.path = e.path;
+      row.dataset.top = normPath(opts.top || '');
       row.style.paddingLeft = `${4 + depth * 14}px`;
-      row.title = e.path === PC ? e.name : e.dir ? e.path : `${e.path}\n${fmtSize(e.size)}${e.modified ? ` · ${new Date(e.modified * 1000).toLocaleString()}` : ''}`;
+      row.title = virt(e.path) || e.shell ? e.name : e.dir ? e.path : `${e.path}\n${fmtSize(e.size)}${e.modified ? ` · ${new Date(e.modified * 1000).toLocaleString()}` : ''}`;
       const tw = h('span', `tw${e.dir ? '' : ' none'}`);
       tw.innerHTML = CHEV;
       row.appendChild(tw);
       row.appendChild(iconEl(e, KIND_SVG[e.kind] || (e.dir ? FOLDER_SVG : FILE_SVG)));
       row.appendChild(h('span', 'nm', e.name));
-      if (pinned) row.insertAdjacentHTML('beforeend', PIN_SVG);
+      if (opts.pinned) row.insertAdjacentHTML('beforeend', PIN_SVG);
       row._entry = e;
       container.appendChild(row);
-      if (!open || e.path === PC) return;
+      if (!open || virt(e.path)) return;
       let kids;
       try { kids = await side.list(e.path); } catch (err) {
         container.appendChild(Object.assign(h('div', 'tree-msg', `無法讀取：${err}`), { style: `padding-left:${22 + (depth + 1) * 14}px` }));
         return;
       }
       if (!kids.length) container.appendChild(Object.assign(h('div', 'tree-msg', '（空的）'), { style: `padding-left:${22 + (depth + 1) * 14}px` }));
-      for (const k of kids) await this.add(container, k, depth + 1);
+      for (const k of kids) await this.add(container, k, depth + 1, { top: opts.top });
     },
     toggle(path) {
       const k = normPath(path);
@@ -971,12 +990,11 @@
       const P = this.places;
       this.auto.clear();
       if (P && path) {
-        const roots = [P.home, ...(P.cloud || []).map((c) => c.path), ...(P.pinned || []).map((f) => f.path)].filter((r) => under(path, r));
-        let root = roots.sort((x, y) => normPath(y).length - normPath(x).length)[0];
-        if (!root) {
-          root = (P.drives || []).map((d) => d.path).filter((r) => under(path, r)).sort((x, y) => normPath(y).length - normPath(x).length)[0];
-          if (root) this.auto.add(PC);
-        }
+        const best = (list) => list.filter((r) => under(path, r)).sort((x, y) => normPath(y).length - normPath(x).length)[0];
+        let root = best([P.home, ...(P.cloud || []).map((c) => c.path), ...(P.pinned || []).filter((f) => !f.shell).map((f) => f.path)]);
+        if (!root && (root = best((P.drives || []).map((d) => d.path)))) this.auto.add(PC);
+        if (!root && (root = best((P.distros || []).map((d) => d.path)))) this.auto.add(LINUX);
+        this.top = normPath(root || '');
         if (root) {
           let cur = root;
           this.auto.add(normPath(cur));
@@ -988,9 +1006,13 @@
       return this.render(true);
     },
     // The terminal's folder is highlighted, as Explorer highlights the open one.
+    // Only one row, the one the tree was opened down to, when it is there.
     mark() {
       const r = normPath(side.root);
-      $$('.node', navEl).forEach((n) => n.classList.toggle('active', n.dataset.path !== PC && normPath(n.dataset.path) === r));
+      const rows = $$('.node', navEl);
+      rows.forEach((n) => n.classList.remove('active'));
+      const hits = rows.filter((n) => !virt(n.dataset.path) && normPath(n.dataset.path) === r);
+      (hits.find((n) => n.dataset.top === this.top) || hits[0])?.classList.add('active');
     },
   };
 
@@ -1040,8 +1062,8 @@
   });
   navEl.addEventListener('dblclick', (ev) => {
     const row = ev.target.closest('.node');
-    if (!row || row.dataset.path === PC || ev.target.closest('.tw')) return;
-    row._entry.dir ? cdHere(row.dataset.path) : openFile(row.dataset.path);
+    if (!row || virt(row.dataset.path) || ev.target.closest('.tw')) return;
+    row._entry.dir ? cdHere(row.dataset.path) : openFile(row.dataset.path); // shell places open in Explorer
   });
   navEl.addEventListener('keydown', (ev) => {
     const rows = $$('.node', navEl);
@@ -1053,7 +1075,7 @@
     else if (ev.key === 'ArrowUp') selectRow(navEl, rows[Math.max(0, i - 1)]);
     else if (ev.key === 'ArrowRight' && dir && !nav.isOpen(path)) nav.toggle(path);
     else if (ev.key === 'ArrowLeft' && dir && nav.isOpen(path)) nav.toggle(path);
-    else if (ev.key === 'Enter' && cur && path !== PC) dir ? cdHere(path) : openFile(path);
+    else if (ev.key === 'Enter' && cur && !virt(path)) dir ? cdHere(path) : openFile(path);
     else return;
     ev.preventDefault();
   });
@@ -1061,7 +1083,7 @@
   const entryMenu = (container) => (ev) => {
     ev.preventDefault();
     const row = ev.target.closest('.node');
-    if (row?.dataset.path === PC) return;
+    if (row && (virt(row.dataset.path) || row._entry.shell)) return;
     if (!row && !side.root) return;
     const e = row?._entry || { path: side.root, dir: true, name: baseName(side.root) };
     if (row) selectRow(container, row);
@@ -1096,7 +1118,7 @@
   const dragState = { row: null, x: 0, y: 0, moved: false, over: null };
   const dragStart = (ev) => {
     const row = ev.target.closest('.node');
-    if (ev.button !== 0 || !row || row.dataset.path === PC || ev.target.closest('.tw')) return;
+    if (ev.button !== 0 || !row || virt(row.dataset.path) || row._entry.shell || ev.target.closest('.tw')) return;
     Object.assign(dragState, { row, x: ev.clientX, y: ev.clientY, moved: false, over: null });
   };
   navEl.addEventListener('pointerdown', dragStart);
@@ -1394,7 +1416,7 @@
           case 'assistants': return [{ id: 'claude', installed: true }, { id: 'codex', installed: false }];
           case 'take_start_dir': return '/home/demo';
           case 'fonts': return [{ family: 'DejaVu Sans Mono', mono: true }, { family: 'Liberation Mono', mono: true }, { family: 'Noto Sans CJK TC', mono: false }];
-          case 'places': return { home: '/home/demo', pc: 'demo-pc', cloud: [], pinned: [{ label: 'Projects', path: '/home/demo/Projects', icon: 'folder' }, { label: 'Downloads', path: '/home/demo/Downloads', icon: 'download' }], drives: [{ label: '/', path: '/', icon: 'drive' }] };
+          case 'places': return { home: '/home/demo', home_label: '常用', pc: '本機', gallery: { label: '圖庫', path: 'shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}', shell: true }, network: { label: '網路', path: 'shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}', shell: true }, linux: { label: 'Linux', path: '' }, distros: [{ label: 'Ubuntu', path: '/home' }], cloud: [{ label: 'OneDrive - 個人', path: '/home/demo/Documents' }], pinned: [{ label: 'Projects', path: '/home/demo/Projects', icon: 'folder' }, { label: 'Downloads', path: '/home/demo/Downloads', icon: 'download' }, { label: '資源回收筒', path: 'shell:::{645FF040-5081-101B-9F08-00AA002F954E}', shell: true }], drives: [{ label: '/', path: '/', icon: 'drive' }] };
           case 'shell_icon': return null;
           case 'parent_dir': return a.path.replace(/\/[^/]+$/, '') || '/';
           case 'list_dir': return (fake[a.path] || []).filter((e) => a.showHidden || !e[2]).map(([name, dir, hid]) => ({ name, dir: !!dir, hidden: !!hid, path: `${a.path}/${name}`, size: 1234, modified: 1765000000 }));

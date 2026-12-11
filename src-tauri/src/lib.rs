@@ -170,7 +170,8 @@ async fn fonts() -> Vec<files::Font> {
 #[tauri::command]
 fn open_path(path: String) -> Result<(), String> {
     let lower = path.to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://") || std::path::Path::new(&path).exists()) {
+    // A web link, a file or folder, or a shell place such as the Recycle Bin.
+    if !(lower.starts_with("http://") || lower.starts_with("https://") || shell::is_shell_place(&path) || std::path::Path::new(&path).exists()) {
         return Err("not found".into());
     }
     #[cfg(windows)]
