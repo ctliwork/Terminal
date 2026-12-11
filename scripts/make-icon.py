@@ -86,12 +86,12 @@ def dot(x, y, r):
 
 
 # ">" — the winking eye.
-chev = [(250, 395), (420, 505), (250, 615)]
+chev = [(255, 365), (425, 475), (255, 585)]
 g.line([(U(a), U(b)) for a, b in (F(x, y) for x, y in chev)], fill=255, width=U(74 * K * BOLD), joint='curve')
 for x, y in (chev[0], chev[2]):
     dot(x, y, 37 * BOLD)
 # The open eye.
-dot(660, 505, 78 * (1.15 if SMALL else 1))
+dot(665, 475, 78 * (1.15 if SMALL else 1))
 # "_" — the cursor, turning up at the right into a smirk: a straight bar,
 # then a smooth curve (a quadratic Bezier), drawn as round-capped strokes.
 def stroke(points, width):
@@ -116,11 +116,15 @@ def bezier(*pts, n=48):
 MOUTH = {
     'old': [(330, 745)] + bezier((560, 745), (700, 745), (748, 672)),
     'a': bezier((350, 705), (520, 800), (735, 675)),
-    'b': bezier((345, 725), (420, 825), (650, 830), (745, 715)),
+    'b': bezier((300, 705), (380, 810), (620, 815), (705, 695)),
     'c': bezier((380, 720), (520, 760), (640, 760), (740, 700)),
 }
 import os
 stroke(MOUTH[os.environ.get('MOUTH', 'b')], 74)  # MOUTH=a|b|c|old to compare
+
+# Centre the face in the tile, whatever the shapes above add up to.
+box = glyph.getbbox()
+glyph = ImageChops.offset(glyph, W // 2 - (box[0] + box[2]) // 2, W // 2 - (box[1] + box[3]) // 2)
 
 # The face in white, over a soft shadow so it lifts off the gradient.
 shadow = Image.new('RGBA', (W, W), (40, 10, 90, 0))
