@@ -101,13 +101,26 @@ def stroke(points, width):
         dot(x, y, width * BOLD / 2)
 
 
-curve = []
-(x0, y0), (cx, cy), (x1, y1) = (560, 745), (700, 745), (748, 672)
-for i in range(41):
-    t = i / 40
-    curve.append(((1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t * t * x1,
-                  (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t * t * y1))
-stroke([(330, 745)] + curve, 74)
+def bezier(*pts, n=48):
+    """Points along a Bezier curve through control points `pts`."""
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        p = list(pts)
+        while len(p) > 1:
+            p = [((1 - t) * a[0] + t * b[0], (1 - t) * a[1] + t * b[1]) for a, b in zip(p, p[1:])]
+        out.append(p[0])
+    return out
+
+
+MOUTH = {
+    'old': [(330, 745)] + bezier((560, 745), (700, 745), (748, 672)),
+    'a': bezier((350, 705), (520, 800), (735, 675)),
+    'b': bezier((345, 690), (420, 790), (650, 795), (745, 680)),
+    'c': bezier((380, 720), (520, 760), (640, 760), (740, 700)),
+}
+import os
+stroke(MOUTH[os.environ.get('MOUTH', 'b')], 74)  # MOUTH=a|b|c|old to compare
 
 # The face in white, over a soft shadow so it lifts off the gradient.
 shadow = Image.new('RGBA', (W, W), (40, 10, 90, 0))
