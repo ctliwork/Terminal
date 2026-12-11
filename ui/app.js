@@ -236,16 +236,28 @@
       invoke('pty_write', { id: pane.id, data: d }).catch(() => {});
     });
     xt.onBinary((d) => pane.alive && invoke('pty_write', { id: pane.id, data: d }).catch(() => {}));
-    xt.onResize(({ cols, rows }) => { pane.lastResize = Date.now(); if (pane.alive) invoke('pty_resize', { id: pane.id, cols, rows }).catch(() => {}); });
+    // Sizes from before the shell has started are sent once it has (see pty_open below).
+    xt.onResize(({ cols, rows }) => { pane.lastResize = Date.now(); if (pane.alive && !pane.opening) invoke('pty_resize', { id: pane.id, cols, rows }).catch(() => {}); });
     xt.onSelectionChange(() => { if (settings.copyOnSelect && xt.hasSelection()) copyText(xt.getSelection()); });
     xt.textarea?.addEventListener('focus', () => setFocus(pane));
     attachMouse(pane);
     new ResizeObserver(() => fitPane(pane)).observe(pane.host);
+    // Fit now, so the shell starts at the pane's size rather than 80×24.
+    if (pane.host.clientWidth && pane.host.clientHeight) try { pane.fit.fit(); } catch {}
     fitPane(pane);
     pane.alive = true;
     pane.started = Date.now();
-    invoke('pty_open', { id: pane.id, profile: pane.profile, launcher: pane.launcher, cwd: pane.cwd || null, cols: xt.cols, rows: xt.rows })
-      .catch((err) => { pane.alive = false; xt.write(`\r\n\x1b[31m無法啟動 Shell：${err}\x1b[0m\r\n`); showEnded(pane); });
+    pane.opening = true;
+    const opened = { cols: xt.cols, rows: xt.rows };
+    invoke('pty_open', { id: pane.id, profile: pane.profile, launcher: pane.launcher, cwd: pane.cwd || null, ...opened })
+      .then(() => {
+        pane.opening = false;
+        // The pane may have changed size while the shell started (a resize
+        // sent then would have been lost): a TUI such as Claude Code would
+        // otherwise keep drawing at the old width.
+        if (pane.alive && (xt.cols !== opened.cols || xt.rows !== opened.rows)) invoke('pty_resize', { id: pane.id, cols: xt.cols, rows: xt.rows }).catch(() => {});
+      })
+      .catch((err) => { pane.opening = false; pane.alive = false; xt.write(`\r\n\x1b[31m無法啟動 Shell：${err}\x1b[0m\r\n`); showEnded(pane); });
     setFocus(pane);
     if (pane.tab === active) focusTerm(pane);
   }
@@ -1551,8 +1563,14 @@
           case 'shell_icon': return null;
           case 'parent_dir': return a.path.replace(/\/[^/]+$/, '') || '/';
           case 'list_dir': return (fake[a.path] || []).filter((e) => a.showHidden || !e[2]).map(([name, dir, hid]) => ({ name, dir: !!dir, hidden: !!hid, path: `${a.path}/${name}`, size: 1234, modified: 1765000000 }));
+          case 'pty_resize':
+            if (lines[a.id]) Object.assign(lines[a.id], { cols: a.cols, rows: a.rows });
+            return null;
           case 'pty_open':
-            lines[a.id] = { buf: '', cwd: a.cwd || '/home/demo', ai: a.launcher };
+            // Like a real shell, this takes a moment to start; a resize meanwhile is lost.
+            await new Promise((r) => setTimeout(r, 250));
+            lines[a.id] = { buf: '', cwd: a.cwd || '/home/demo', ai: a.launcher, cols: a.cols, rows: a.rows };
+            window.__mockPty = lines;
             if (a.launcher) setTimeout(() => emit('pty-data', { id: a.id, data: enc(`\x1b[38;5;209m✳ Welcome to ${a.launcher === 'claude' ? 'Claude Code' : 'Codex'}\x1b[0m (preview)\r\n  cwd: ${lines[a.id].cwd}\r\n\r\n> `) }), 30);
             else setTimeout(() => emit('pty-data', { id: a.id, data: enc(`Welcome to Winky (browser preview)\r\n${prompt(a.id)}`) }), 30);
             return null;
