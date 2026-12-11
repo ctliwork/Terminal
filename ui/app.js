@@ -26,7 +26,6 @@
     copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
     sideWidth: 240,
     navOpen: ['::pc'], // folders expanded in the navigation pane
-    navHeight: 0, // px; 0 = the default share
   };
   const KEY = 'rterm.settings.v1';
   let settings = { ...DEFAULTS };
@@ -897,20 +896,26 @@
     row.scrollIntoView({ block: 'nearest' });
   }
 
-  // The navigation pane, laid out like File Explorer's (and Winfinder's): the
-  // home folder, OneDrive, the folders pinned to Quick Access, then This PC
-  // and its drives. Folders expand in place; a click shows a folder below.
+  // The sidebar, laid out like File Explorer's (and Winfinder's) navigation
+  // pane: the home folder, OneDrive, the folders pinned to Quick Access, then
+  // This PC and its drives. A click opens a folder in place (its folders, then
+  // its files); following the terminal opens the tree down to its folder.
   const navEl = $('#nav');
   const PC = '::pc';
   const PC_ICON = 'shell:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}';
+  const SEP = () => (isWin ? '\\' : '/');
+  const joinPath = (a, b) => (/[\\/]$/.test(a) ? a + b : a + SEP() + b);
+  const under = (p, root) => { const a = normPath(p), r = normPath(root); return a === r || a.startsWith(r + SEP()) || (r === '' && a.startsWith('/')); };
   const nav = {
     places: null,
-    open: new Set(Array.isArray(settings.navOpen) ? settings.navOpen : [PC]),
+    open: new Set((Array.isArray(settings.navOpen) ? settings.navOpen : [PC]).map(normPath)),
+    auto: new Set(), // opened to show the terminal's folder; closed again when it moves
     async load() {
       try { this.places = await invoke('places'); } catch { this.places = null; }
       await this.render();
     },
-    async render() {
+    isOpen(path) { const k = normPath(path); return this.open.has(k) || this.auto.has(k); },
+    async render(scrollToActive = false) {
       const P = this.places;
       if (!P) return;
       const frag = document.createDocumentFragment();
@@ -922,7 +927,7 @@
       }
       frag.appendChild(h('div', 'nav-sep'));
       await this.add(frag, { path: PC, name: P.pc || '本機', kind: 'pc', icon: PC_ICON, dir: true }, 0);
-      if (this.open.has(PC)) for (const d of P.drives || []) await this.add(frag, { path: d.path, name: d.label, kind: 'drive', dir: true }, 1);
+      if (this.isOpen(PC)) for (const d of P.drives || []) await this.add(frag, { path: d.path, name: d.label, kind: 'drive', dir: true }, 1);
       const scroll = navEl.scrollTop;
       const sel = $('.node.sel', navEl)?.dataset.path;
       navEl.textContent = '';
@@ -930,48 +935,71 @@
       navEl.scrollTop = scroll;
       if (sel) $$('.node', navEl).find((n) => n.dataset.path === sel)?.classList.add('sel');
       this.mark();
+      if (scrollToActive) $$('.node.active', navEl).pop()?.scrollIntoView({ block: 'nearest' });
     },
     async add(container, e, depth, pinned = false) {
-      const open = this.open.has(e.path);
-      const row = h('div', `node dir${open ? ' open' : ''}`);
+      const open = e.dir && this.isOpen(e.path);
+      const row = h('div', `node${e.dir ? ' dir' : ''}${e.hidden ? ' hid' : ''}${open ? ' open' : ''}`);
       row.setAttribute('role', 'treeitem');
       row.dataset.path = e.path;
       row.style.paddingLeft = `${4 + depth * 14}px`;
-      row.title = e.path === PC ? e.name : e.path;
-      const tw = h('span', 'tw');
+      row.title = e.path === PC ? e.name : e.dir ? e.path : `${e.path}\n${fmtSize(e.size)}${e.modified ? ` · ${new Date(e.modified * 1000).toLocaleString()}` : ''}`;
+      const tw = h('span', `tw${e.dir ? '' : ' none'}`);
       tw.innerHTML = CHEV;
       row.appendChild(tw);
-      row.appendChild(iconEl(e, KIND_SVG[e.kind] || FOLDER_SVG));
+      row.appendChild(iconEl(e, KIND_SVG[e.kind] || (e.dir ? FOLDER_SVG : FILE_SVG)));
       row.appendChild(h('span', 'nm', e.name));
       if (pinned) row.insertAdjacentHTML('beforeend', PIN_SVG);
       row._entry = e;
-      row._depth = depth;
       container.appendChild(row);
       if (!open || e.path === PC) return;
-      let kids = [];
-      try { kids = (await side.list(e.path)).filter((k) => k.dir); } catch {}
-      if (!kids.length) { tw.classList.add('none'); row.classList.remove('open'); }
+      let kids;
+      try { kids = await side.list(e.path); } catch (err) {
+        container.appendChild(Object.assign(h('div', 'tree-msg', `無法讀取：${err}`), { style: `padding-left:${22 + (depth + 1) * 14}px` }));
+        return;
+      }
+      if (!kids.length) container.appendChild(Object.assign(h('div', 'tree-msg', '（空的）'), { style: `padding-left:${22 + (depth + 1) * 14}px` }));
       for (const k of kids) await this.add(container, k, depth + 1);
     },
     toggle(path) {
-      this.open.has(path) ? this.open.delete(path) : this.open.add(path);
+      const k = normPath(path);
+      if (this.isOpen(path)) { this.open.delete(k); this.auto.delete(k); } else this.open.add(k);
       settings.navOpen = [...this.open];
       save();
       this.render();
     },
-    // The row of the folder shown below is highlighted, as Explorer does.
+    // Opens the tree down to `path`, under the closest place that holds it
+    // (a pinned folder, OneDrive, home, or its drive under This PC).
+    reveal(path) {
+      const P = this.places;
+      this.auto.clear();
+      if (P && path) {
+        const roots = [P.home, ...(P.cloud || []).map((c) => c.path), ...(P.pinned || []).map((f) => f.path)].filter((r) => under(path, r));
+        let root = roots.sort((x, y) => normPath(y).length - normPath(x).length)[0];
+        if (!root) {
+          root = (P.drives || []).map((d) => d.path).filter((r) => under(path, r)).sort((x, y) => normPath(y).length - normPath(x).length)[0];
+          if (root) this.auto.add(PC);
+        }
+        if (root) {
+          let cur = root;
+          this.auto.add(normPath(cur));
+          const rest = path.slice(root.replace(/[\\/]+$/, '').length).split(/[\\/]+/).filter(Boolean);
+          for (const part of rest) { cur = joinPath(cur, part); this.auto.add(normPath(cur)); }
+          side.cache.delete(path); // show what is there now
+        }
+      }
+      return this.render(true);
+    },
+    // The terminal's folder is highlighted, as Explorer highlights the open one.
     mark() {
       const r = normPath(side.root);
       $$('.node', navEl).forEach((n) => n.classList.toggle('active', n.dataset.path !== PC && normPath(n.dataset.path) === r));
     },
   };
 
-  const treeEl = $('#tree');
   const side = {
-    root: '',
+    root: '', // the terminal's folder the sidebar follows
     cache: new Map(), // folder -> entries
-    open: new Set(), // expanded folders
-    sel: '',
     async list(path) {
       if (!this.cache.has(path)) this.cache.set(path, await invoke('list_dir', { path, showHidden: !!settings.showHidden }));
       return this.cache.get(path);
@@ -979,77 +1007,9 @@
     setRoot(path) {
       if (!path || path === this.root) return;
       this.root = path;
-      this.open.clear();
-      this.render();
+      if (nav.places) nav.reveal(path);
     },
-    refresh() { this.cache.clear(); this.render(); nav.load(); },
-    async render() {
-      const root = this.root;
-      $('#side-path').textContent = `\u200E${root}\u200E`; // left-to-right inside the right-aligned box
-      $('#side-path').title = root;
-      $('#side-title').textContent = baseName(root) || root || '檔案';
-      nav.mark();
-      const frag = document.createDocumentFragment();
-      await this.fill(frag, root, 0);
-      if (root !== this.root) return; // moved on meanwhile
-      treeEl.textContent = '';
-      treeEl.appendChild(frag);
-    },
-    async fill(container, dir, depth) {
-      let entries;
-      try { entries = await this.list(dir); } catch (err) {
-        container.appendChild(Object.assign(h('div', 'tree-msg', `無法讀取：${err}`), { style: `padding-left:${10 + depth * 14}px` }));
-        return;
-      }
-      if (!entries.length) container.appendChild(Object.assign(h('div', 'tree-msg', '（空的）'), { style: `padding-left:${10 + depth * 14}px` }));
-      for (const e of entries) {
-        const row = this.row(e, depth);
-        container.appendChild(row);
-        if (e.dir && this.open.has(e.path)) {
-          const kids = h('div', 'kids');
-          kids.dataset.for = e.path;
-          container.appendChild(kids);
-          await this.fill(kids, e.path, depth + 1);
-        }
-      }
-    },
-    row(e, depth) {
-      const row = h('div', `node${e.dir ? ' dir' : ''}${e.hidden ? ' hid' : ''}${this.open.has(e.path) ? ' open' : ''}${this.sel === e.path ? ' sel' : ''}`);
-      row.setAttribute('role', 'treeitem');
-      row.dataset.path = e.path;
-      row.dataset.dir = e.dir ? '1' : '';
-      row.style.paddingLeft = `${4 + depth * 14}px`;
-      row.title = e.dir ? e.path : `${e.path}\n${fmtSize(e.size)}${e.modified ? ` · ${new Date(e.modified * 1000).toLocaleString()}` : ''}`;
-      const tw = h('span', `tw${e.dir ? '' : ' none'}`);
-      tw.innerHTML = CHEV;
-      row.appendChild(tw);
-      row.appendChild(iconEl(e, e.dir ? FOLDER_SVG : FILE_SVG));
-      row.appendChild(h('span', 'nm', e.name));
-      row._entry = e;
-      row._depth = depth;
-      return row;
-    },
-    async toggle(row) {
-      const e = row._entry;
-      if (!e?.dir) return;
-      const next = row.nextElementSibling;
-      if (this.open.has(e.path)) {
-        this.open.delete(e.path);
-        row.classList.remove('open');
-        if (next?.classList.contains('kids') && next.dataset.for === e.path) next.remove();
-        return;
-      }
-      this.open.add(e.path);
-      row.classList.add('open');
-      const kids = h('div', 'kids');
-      kids.dataset.for = e.path;
-      row.after(kids);
-      await this.fill(kids, e.path, row._depth + 1);
-    },
-    select(row) {
-      selectRow(treeEl, row);
-      if (row) this.sel = row.dataset.path;
-    },
+    refresh() { this.cache.clear(); nav.load(); },
   };
   function fmtSize(n) {
     if (n < 1024) return `${n} B`;
@@ -1074,80 +1034,40 @@
     focusTerm(pane);
   }
 
+  const openFile = (path) => invoke('open_path', { path }).catch((err) => toast('無法開啟', String(err)));
   navEl.addEventListener('click', (ev) => {
     const row = ev.target.closest('.node');
     if (!row || dragState.moved) return;
     selectRow(navEl, row);
-    const path = row.dataset.path;
-    if (path === PC || ev.target.closest('.tw')) nav.toggle(path);
-    else side.setRoot(path);
+    if (row._entry.dir && ev.detail === 1) nav.toggle(row.dataset.path);
   });
   navEl.addEventListener('dblclick', (ev) => {
     const row = ev.target.closest('.node');
-    if (row && row.dataset.path !== PC && !ev.target.closest('.tw')) cdHere(row.dataset.path);
+    if (!row || row.dataset.path === PC || ev.target.closest('.tw')) return;
+    row._entry.dir ? cdHere(row.dataset.path) : openFile(row.dataset.path);
   });
   navEl.addEventListener('keydown', (ev) => {
     const rows = $$('.node', navEl);
-    const cur = $('.node.sel', navEl) || $('.node.active', navEl);
+    const cur = $('.node.sel', navEl) || $$('.node.active', navEl).pop();
     const i = rows.indexOf(cur);
     const path = cur?.dataset.path;
-    const canOpen = cur && !cur.querySelector('.tw.none');
+    const dir = cur?._entry.dir;
     if (ev.key === 'ArrowDown') selectRow(navEl, rows[Math.min(rows.length - 1, i + 1)]);
     else if (ev.key === 'ArrowUp') selectRow(navEl, rows[Math.max(0, i - 1)]);
-    else if (ev.key === 'ArrowRight' && canOpen && !nav.open.has(path)) nav.toggle(path);
-    else if (ev.key === 'ArrowLeft' && nav.open.has(path)) nav.toggle(path);
-    else if (ev.key === 'Enter' && cur) path === PC ? nav.toggle(path) : side.setRoot(path);
+    else if (ev.key === 'ArrowRight' && dir && !nav.isOpen(path)) nav.toggle(path);
+    else if (ev.key === 'ArrowLeft' && dir && nav.isOpen(path)) nav.toggle(path);
+    else if (ev.key === 'Enter' && cur && path !== PC) dir ? cdHere(path) : openFile(path);
     else return;
     ev.preventDefault();
-  });
-  // The navigation pane's height: drag the line under it.
-  $('#nav-resizer').addEventListener('pointerdown', (ev) => {
-    const el = ev.currentTarget;
-    el.setPointerCapture(ev.pointerId);
-    el.classList.add('drag');
-    const top = navEl.getBoundingClientRect().top;
-    const max = $('#sidebar').getBoundingClientRect().height - 120;
-    const move = (e) => {
-      settings.navHeight = Math.round(Math.max(60, Math.min(max, e.clientY - top)));
-      document.documentElement.style.setProperty('--nav-h', `${settings.navHeight}px`);
-    };
-    const up = () => { el.classList.remove('drag'); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); save(); };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
   });
 
-  treeEl.addEventListener('click', (ev) => {
-    const row = ev.target.closest('.node');
-    if (!row || dragState.moved) return;
-    side.select(row);
-    if (row._entry.dir && (ev.target.closest('.tw') || ev.detail === 1)) side.toggle(row);
-  });
-  treeEl.addEventListener('dblclick', (ev) => {
-    const row = ev.target.closest('.node');
-    if (!row) return;
-    const e = row._entry;
-    if (e.dir) cdHere(e.path);
-    else invoke('open_path', { path: e.path }).catch((err) => toast('無法開啟', String(err)));
-  });
-  treeEl.addEventListener('keydown', (ev) => {
-    const rows = $$('.node', treeEl);
-    const cur = $('.node.sel', treeEl);
-    const i = rows.indexOf(cur);
-    if (ev.key === 'ArrowDown') side.select(rows[Math.min(rows.length - 1, i + 1)]);
-    else if (ev.key === 'ArrowUp') side.select(rows[Math.max(0, i - 1)]);
-    else if (ev.key === 'ArrowRight' && cur?._entry.dir && !side.open.has(cur.dataset.path)) side.toggle(cur);
-    else if (ev.key === 'ArrowLeft' && cur?._entry.dir && side.open.has(cur.dataset.path)) side.toggle(cur);
-    else if (ev.key === 'Enter' && cur) cur._entry.dir ? cdHere(cur.dataset.path) : invoke('open_path', { path: cur.dataset.path }).catch(() => {});
-    else if (ev.key === 'Backspace') goUp();
-    else return;
-    ev.preventDefault();
-  });
   const entryMenu = (container) => (ev) => {
     ev.preventDefault();
     const row = ev.target.closest('.node');
     if (row?.dataset.path === PC) return;
+    if (!row && !side.root) return;
     const e = row?._entry || { path: side.root, dir: true, name: baseName(side.root) };
-    if (row) container === treeEl ? side.select(row) : selectRow(container, row);
+    if (row) selectRow(container, row);
     const pane = focusPane();
     showMenu(ev.clientX, ev.clientY, [
       ...(e.dir ? [
@@ -1155,10 +1075,9 @@
         { label: '在新分頁開啟', run: () => newTab({ cwd: e.path }) },
         ...assistants.map((a) => ({ label: `${AI[a.id].icon} 在此開 ${AI[a.id].name}`, run: () => openAssistant(a.id, { cwd: e.path }) })),
         { label: '在向右分割的窗格開啟', disabled: !pane, run: () => { const old = settings.newTabDir; settings.newTabDir = 'custom'; const c = settings.customDir; settings.customDir = e.path; split('row'); settings.newTabDir = old; settings.customDir = c; } },
-        { label: '設為檔案總覽的根目錄', run: () => side.setRoot(e.path) },
         '-',
       ] : [
-        { label: '開啟', key: '按兩下', run: () => invoke('open_path', { path: e.path }).catch((err) => toast('無法開啟', String(err))) },
+        { label: '開啟', key: '按兩下', run: () => openFile(e.path) },
         '-',
       ]),
       { label: '把路徑貼到終端機', disabled: !pane?.alive, run: () => insertPath([e.path]) },
@@ -1173,7 +1092,6 @@
       { label: '重新整理', run: () => side.refresh() },
     ]);
   };
-  treeEl.addEventListener('contextmenu', entryMenu(treeEl));
   navEl.addEventListener('contextmenu', entryMenu(navEl));
 
   // Drag a file or folder from the sidebar onto a pane: its path is typed there.
@@ -1184,7 +1102,6 @@
     if (ev.button !== 0 || !row || row.dataset.path === PC || ev.target.closest('.tw')) return;
     Object.assign(dragState, { row, x: ev.clientX, y: ev.clientY, moved: false, over: null });
   };
-  treeEl.addEventListener('pointerdown', dragStart);
   navEl.addEventListener('pointerdown', dragStart);
   window.addEventListener('pointermove', (ev) => {
     const d = dragState;
@@ -1209,15 +1126,6 @@
     setTimeout(() => { d.moved = false; }, 0);
   });
 
-  async function goUp() {
-    const parent = await invoke('parent_dir', { path: side.root });
-    if (parent && parent !== side.root) {
-      const from = side.root;
-      side.setRoot(parent);
-      side.sel = from;
-    }
-  }
-  $('#side-up').addEventListener('click', goUp);
   $('#side-refresh').addEventListener('click', () => side.refresh());
   $('#side-hidden').addEventListener('click', () => { settings.showHidden = !settings.showHidden; save(); syncSideButtons(); side.refresh(); });
   $('#side-follow').addEventListener('click', () => {
@@ -1273,7 +1181,6 @@
     root.style.setProperty('--fg', s.foreground);
     root.style.setProperty('--ui-scale', String((Number(settings.uiScale) || 100) / 100));
     root.style.setProperty('--side-w', `${settings.sideWidth}px`);
-    if (settings.navHeight) root.style.setProperty('--nav-h', `${settings.navHeight}px`);
     document.body.classList.toggle('no-side', !settings.sidebar);
     appWindow?.setTheme?.(s.light ? 'light' : 'dark').catch?.(() => {});
     const opts = termOptions();
@@ -1463,9 +1370,8 @@
     bindSettings();
     applySettings();
     const dir = await invoke('take_start_dir').catch(() => '');
-    side.root = '';
-    side.setRoot(dir);
-    nav.load();
+    side.root = dir || '';
+    nav.load().then(() => side.root && nav.reveal(side.root));
     newTab({ cwd: dir || null });
     if (settings.autoUpdate && T) setTimeout(() => checkUpdate(false), 4000);
   })();

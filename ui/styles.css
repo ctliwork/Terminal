@@ -57,16 +57,9 @@ button.icon.on { color: var(--accent); }
 body.no-side #sidebar, body.no-side #side-resizer { display: none; }
 .side-head { display: flex; align-items: center; gap: 2px; padding: 6px 6px 2px 10px; }
 .side-title { flex: 1; font-weight: 600; font-size: 0.85em; letter-spacing: 0.06em; color: var(--muted); text-transform: uppercase; }
-#side-path {
-  padding: 2px 10px 6px; color: var(--muted); font-size: 0.85em;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left;
-}
-#tree { flex: 1; overflow: auto; padding: 0 4px 8px; outline: none; }
-/* The navigation pane, as in File Explorer: Home, OneDrive, Quick Access
-   pins, This PC and its drives. The current folder's contents sit below. */
-#nav { height: var(--nav-h, 38%); min-height: 60px; overflow: auto; padding: 6px 4px; outline: none; flex: none; }
-#nav-resizer { height: 5px; flex: none; cursor: row-resize; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
-#nav-resizer:hover, #nav-resizer.drag { border-bottom-color: var(--accent); background: var(--hover); }
+/* The sidebar, as File Explorer's navigation pane: Home, OneDrive, Quick
+   Access pins, This PC and its drives; folders open in place. */
+#nav { flex: 1; min-height: 0; overflow: auto; padding: 2px 4px 8px; outline: none; }
 #nav .node.active { background: color-mix(in srgb, var(--accent) 20%, transparent); font-weight: 600; }
 #nav:focus .node.sel { background: var(--accent); color: var(--accent-fg); }
 .nav-sep { height: 1px; background: var(--line); margin: 6px 8px; }
@@ -75,14 +68,12 @@ body.no-side #sidebar, body.no-side #side-resizer { display: none; }
 .node .ic { display: grid; place-items: center; height: 16px; }
 .node .ic img { width: 16px; height: 16px; display: block; }
 .node .pin { margin-left: auto; width: 11px; height: 11px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.1; stroke-linejoin: round; }
-.side-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; }
 .node {
   display: flex; align-items: center; gap: 4px; height: calc(24px * var(--ui-scale));
   padding-right: 6px; border-radius: 5px; white-space: nowrap; cursor: default;
 }
 .node:hover { background: var(--hover); }
 .node.sel { background: var(--active); }
-#tree:focus .node.sel { background: var(--accent); color: var(--accent-fg); }
 .node .tw { width: 14px; flex: none; text-align: center; color: var(--muted); font-size: 0.75em; transition: transform 0.12s; }
 .node.open .tw { transform: rotate(90deg); }
 .node .ic { width: 16px; flex: none; text-align: center; margin-right: 2px; }
