@@ -97,9 +97,6 @@ body.no-side #sidebar, body.no-side #side-resizer { display: none; }
 .tab:hover { background: var(--hover); color: var(--fg); }
 .tab.active { background: var(--bg); color: var(--fg); }
 .tab .tt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab .x { width: 20px; height: 20px; border-radius: 4px; display: grid; place-items: center; font-size: 0.8em; opacity: 0; }
-.tab:hover .x, .tab.active .x { opacity: 1; }
-.tab .x:hover { background: var(--active); }
 .tab.dead .tt { font-style: italic; }
 .tab.dragging { opacity: 0.5; }
 .spacer { flex: 1; }

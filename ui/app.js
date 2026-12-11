@@ -331,15 +331,12 @@
       const n = panesIn(tab).length;
       const state = tabState(tab);
       const aiTitle = tab.focus?.launcher && tab.focus.title ? `\n${tab.focus.title}` : '';
-      el.title = `${title}${aiTitle}${tab.focus?.cwd ? `\n${tab.focus.cwd}` : ''}${n > 1 ? `\n${n} 個窗格` : ''}${state ? `\n${AI_LABEL[state]}` : ''}`;
+      el.title = `${title}${aiTitle}${tab.focus?.cwd ? `\n${tab.focus.cwd}` : ''}${n > 1 ? `\n${n} 個窗格` : ''}${state ? `\n${AI_LABEL[state]}` : ''}\n（滑鼠中鍵關閉）`;
       if (state) el.appendChild(h('span', `st ${state}`));
       else if (panesIn(tab).some((p) => p.launcher)) el.appendChild(h('span', 'ai-ic', AI[panesIn(tab).find((p) => p.launcher).launcher].icon));
       el.appendChild(h('span', 'tt', title));
-      const x = h('span', 'x', '✕');
-      x.title = '關閉分頁';
-      x.addEventListener('click', (ev) => { ev.stopPropagation(); closeTab(tab); });
-      el.appendChild(x);
       el.addEventListener('mousedown', (ev) => {
+        // Middle click closes the tab (there is no ✕ on tabs).
         if (ev.button === 1) { ev.preventDefault(); closeTab(tab); return; }
         if (ev.button === 0) { showTab(tab); startTabDrag(ev, tab); }
       });
