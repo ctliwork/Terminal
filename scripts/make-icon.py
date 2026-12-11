@@ -5,7 +5,7 @@
 #   python3 scripts/make-icon.py small.png --small   (taskbar sizes, see below)
 #   python3 scripts/make-icon.py --ico src-tauri/icons app-icon.png small.png
 #
-# Winky: a dark tile filling the icon, and the terminal prompt ">_"
+# Winky: a cyan-to-violet tile filling the icon, and the terminal prompt ">_"
 # as a winking face in a glowing cyan-to-violet neon gradient.
 import sys
 # --small: the taskbar and title-bar sizes (16-48 px): a bigger, bolder face
@@ -27,8 +27,9 @@ S = 4  # supersampling
 W = 1024 * S
 U = lambda v: int(v * S)
 
-CYAN = (34, 211, 238)
-VIOLET = (139, 92, 246)
+TILE_C0 = (34, 211, 238)  # cyan, top left
+TILE_C1 = (124, 58, 237)  # violet, bottom right
+FACE = (255, 255, 255)
 TILE = (24, 24, 1000, 1000)
 RADIUS = 220
 # The face is drawn in its original 1024 grid and scaled up by K around its
@@ -61,20 +62,16 @@ def tile_mask():
 img = Image.new('RGBA', (W, W), (0, 0, 0, 0))
 mask = tile_mask()
 
-# The tile: a dark window; it fills the icon, as taskbar icons do.
-tile = Image.new('RGBA', (W, W), (0, 0, 0, 0))
-d = ImageDraw.Draw(tile)
-d.rounded_rectangle([U(v) for v in TILE], U(RADIUS), fill=(34, 39, 52, 255))
-tile.putalpha(ImageChops.multiply(tile.getchannel('A'), mask))
+# The tile: a cyan-to-violet gradient filling the icon, as taskbar icons do,
+# with a soft sheen across its top.
+tile = diagonal(TILE_C0, TILE_C1)
+tile.putalpha(mask)
 img.alpha_composite(tile)
-# A bright cyan-to-violet rim, so the tile stands out on a dark taskbar;
-# thicker in the small drawing, where it is only a pixel or two.
-RIM = 40 if SMALL else 18
-inner = Image.new('L', (W, W), 0)
-ImageDraw.Draw(inner).rounded_rectangle([U(TILE[0] + RIM), U(TILE[1] + RIM), U(TILE[2] - RIM), U(TILE[3] - RIM)], U(RADIUS - RIM), fill=255)
-rim = diagonal((103, 232, 249), (167, 139, 250))
-rim.putalpha(ImageChops.subtract(mask, inner))
-img.alpha_composite(rim)
+sheen = Image.new('L', (W, W), 0)
+ImageDraw.Draw(sheen).ellipse((U(-200), U(-620), U(1224), U(430)), fill=46)
+light = Image.new('RGBA', (W, W), (255, 255, 255, 0))
+light.putalpha(ImageChops.multiply(sheen.filter(ImageFilter.GaussianBlur(U(110))), mask))
+img.alpha_composite(light)
 
 # The prompt ">_" as a winking face: ">" is the closed (winking) eye, a
 # round open eye beside it, and "_" curls up at the end into a smirk.
@@ -112,23 +109,18 @@ for i in range(41):
                   (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t * t * y1))
 stroke([(330, 745)] + curve, 74)
 
-grad = diagonal(CYAN, VIOLET)
-for blur, alpha in (() if SMALL else ((50, 0.8), (18, 0.8))):
-    glow = grad.copy()
-    glow.putalpha(glyph.filter(ImageFilter.GaussianBlur(U(blur))).point(lambda a: int(a * alpha)))
-    img.alpha_composite(glow)
-solid = grad.copy()
-solid.putalpha(glyph)
-img.alpha_composite(solid)
-# A bright core so it reads at small sizes.
-core = Image.new('RGBA', (W, W), (255, 255, 255, 0))
-core.putalpha(Image.new('L', (W, W), 0) if SMALL else glyph.filter(ImageFilter.MinFilter(U(11) | 1)).filter(ImageFilter.MinFilter(U(11) | 1)).filter(ImageFilter.GaussianBlur(U(10))).point(lambda a: int(a * 0.3)))
-img.alpha_composite(core)
-# A catch-light in the open eye makes the wink read at a glance.
+# The face in white, over a soft shadow so it lifts off the gradient.
+shadow = Image.new('RGBA', (W, W), (40, 10, 90, 0))
+shadow.putalpha(glyph.filter(ImageFilter.GaussianBlur(U(6 if SMALL else 18))).point(lambda a: int(a * (0.35 if SMALL else 0.45))))
+img.alpha_composite(shadow, (0, U(4 if SMALL else 12)))
+face = Image.new('RGBA', (W, W), FACE)
+face.putalpha(glyph)
+img.alpha_composite(face)
+# A catch-light in the open eye, in the tile's violet, makes the wink read.
 d = ImageDraw.Draw(img)
 (ax, ay), (bx, by) = F(672, 452), F(712, 492)
 if not SMALL:
-    d.ellipse((U(ax), U(ay), U(bx), U(by)), fill=(255, 255, 255, 235))
+    d.ellipse((U(ax), U(ay), U(bx), U(by)), fill=(124, 58, 237, 255))
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 img.resize((1024, 1024), Image.LANCZOS).save(args[0] if args else 'app-icon.png')
