@@ -3,6 +3,7 @@
   --bg: #0c0c0c;
   --fg: #cccccc;
   --chrome: #1b1b1f;
+  --chrome-solid: #1b1b1f; /* stays opaque on a glass window */
   --chrome-2: #26262c;
   --line: #34343c;
   --muted: #8b8b95;
@@ -16,6 +17,7 @@
 }
 :root.light {
   --chrome: #f3f3f3;
+  --chrome-solid: #f3f3f3;
   --chrome-2: #e8e8e8;
   --line: #d6d6d6;
   --muted: #6b6b75;
@@ -131,7 +133,7 @@ body.no-side #sidebar, body.no-side #side-resizer { display: none; }
   font-size: 0.9em; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
 }
 .ended button, .dialog button:not(.icon), #toast button {
-  border: 1px solid var(--line); background: var(--chrome); border-radius: 6px; padding: 3px 10px; cursor: default;
+  border: 1px solid var(--line); background: var(--chrome-solid); border-radius: 6px; padding: 3px 10px; cursor: default;
 }
 .ended button:hover, .dialog button:not(.icon):hover, #toast button:hover { background: var(--hover); }
 button.primary { background: var(--accent) !important; border-color: var(--accent) !important; color: var(--accent-fg); }
@@ -143,7 +145,7 @@ button.danger { color: #e5484d; }
   background: var(--chrome-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
-#search-input { width: 200px; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; background: var(--chrome); color: var(--fg); outline: none; }
+#search-input { width: 200px; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; background: var(--chrome-solid); color: var(--fg); outline: none; }
 #search-input:focus { border-color: var(--accent); }
 #search-count { color: var(--muted); font-size: 0.85em; min-width: 52px; text-align: center; }
 #searchbar label { display: flex; align-items: center; font-family: Consolas, monospace; font-size: 0.85em; color: var(--muted); }
@@ -178,7 +180,7 @@ button.danger { color: #e5484d; }
 .overlay { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; }
 .dialog {
   width: min(760px, 94vw); height: min(560px, 90vh); display: grid; grid-template: auto 1fr / 170px 1fr;
-  background: var(--chrome); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  background: var(--chrome-solid); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
 }
 .dialog header { grid-column: 1 / 3; display: flex; align-items: center; padding: 10px 12px 10px 18px; border-bottom: 1px solid var(--line); }
@@ -192,10 +194,10 @@ button.danger { color: #e5484d; }
 .row { display: flex; flex-direction: column; gap: 4px; }
 .row output { color: var(--muted); }
 .row.check { flex-direction: row; align-items: center; gap: 8px; }
-.row select, .row input:not([type=checkbox]):not([type=range]) {
+.row select, .row input:not([type=checkbox]):not([type=range]), .layout-head input {
   background: var(--chrome-2); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; outline: none;
 }
-.row select:focus, .row input:focus { border-color: var(--accent); }
+.row select:focus, .row input:focus, .layout-head input:focus { border-color: var(--accent); }
 .font-preview {
   padding: 10px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line);
   white-space: pre; overflow: hidden; user-select: text;
@@ -228,3 +230,17 @@ code { font-family: Consolas, monospace; background: var(--hover); padding: 0 4p
   background: #3a1d1d; color: #ffb3ad; border: 1px solid #f85149; height: auto !important;
 }
 .xterm .cmd-fix:hover { background: #f85149; color: #fff; }
+
+/* Mica / Acrylic (settings → 外觀): the window shows the backdrop through a
+   tinted chrome and terminal background (--bg gets its alpha in app.js). */
+:root.glass { --chrome: rgba(27, 27, 31, 0.55); }
+:root.glass.light { --chrome: rgba(243, 243, 243, 0.6); }
+:root.glass body, :root.glass main { background: transparent; }
+
+/* Settings → 配置 */
+.layout-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.layout-head { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.layout-head input { flex: 1; font-weight: 600; }
+.layout-pane { display: flex; flex-direction: column; align-items: stretch; gap: 3px; margin: 6px 0 0; }
+.layout-pane span { font-size: 0.9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root.glass .xterm .xterm-viewport { background-color: transparent; } /* xterm.css paints it #000 */

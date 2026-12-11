@@ -27,6 +27,9 @@
     copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
     sideWidth: 240,
     navOpen: ['::pc'], // folders expanded in the navigation pane
+    backdrop: 'none', bgOpacity: 75, // Mica / Acrylic behind a see-through background (%)
+    restoreSession: true, // reopen last time's tabs and splits
+    layouts: [], // saved layouts: [{ name, tabs: [...] }] (see layouts below)
   };
   const KEY = 'rterm.settings.v1';
   let settings = { ...DEFAULTS };
@@ -65,7 +68,14 @@
       brightBlack: '#4C566A', brightRed: '#BF616A', brightGreen: '#A3BE8C', brightYellow: '#EBCB8B', brightBlue: '#81A1C1', brightMagenta: '#B48EAD', brightCyan: '#8FBCBB', brightWhite: '#ECEFF4' },
   };
   const scheme = () => SCHEMES[settings.scheme] || SCHEMES.campbell;
-  const xtTheme = () => { const { name, light, ...t } = scheme(); return t; };
+  // With Mica or Acrylic on, the backdrop shows through: the pane paints the
+  // scheme's background with some alpha and the terminal draws none of its own.
+  const glass = () => settings.backdrop === 'mica' || settings.backdrop === 'acrylic';
+  const xtTheme = () => { const { name, light, ...t } = scheme(); return glass() ? { ...t, background: '#00000000' } : t; };
+  function withAlpha(hex, a) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || '');
+    return m ? `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${a})` : hex;
+  }
 
   function fontStack() {
     const q = (n) => (/^[\w-]+$/.test(n) && !/^(monospace|serif|sans-serif)$/.test(n) ? n : JSON.stringify(n));
@@ -88,6 +98,7 @@
       cursorInactiveStyle: 'outline',
       scrollback: Math.max(500, Math.min(200000, Number(settings.scrollback) || 10000)),
       theme: xtTheme(),
+      allowTransparency: glass(),
       drawBoldTextInBrightColors: true,
       minimumContrastRatio: 1,
       rightClickSelectsWord: false,
@@ -252,6 +263,7 @@
     invoke('pty_open', { id: pane.id, profile: pane.profile, launcher: pane.launcher, cwd: pane.cwd || null, ...opened })
       .then(() => {
         pane.opening = false;
+        if (pane.startCmd) setTimeout(() => runStartCmd(pane), 5000); // a shell that marks no prompt
         // The pane may have changed size while the shell started (a resize
         // sent then would have been lost): a TUI such as Claude Code would
         // otherwise keep drawing at the old width.
@@ -283,6 +295,7 @@
     } else if (kind === 'B' && cur && !cur.ran) {
       cur.input = xt.registerMarker(0);
       cur.x = buf.cursorX;
+      if (pane.startCmd) runStartCmd(pane); // the first prompt: the shell is ready
     }
   }
   // Text from (line, x) to the line `last`, wrapped rows joined.
@@ -514,7 +527,7 @@
     const i = tabs.indexOf(tab);
     tabs.splice(i, 1);
     tab.root.remove();
-    if (!tabs.length) { closeWindow(); return; }
+    if (!tabs.length) { saveSession(); closeWindow(); return; }
     if (active === tab) showTab(tabs[Math.min(i, tabs.length - 1)]);
     else renderTabs();
   }
@@ -873,6 +886,8 @@
       ...assistantMenuItems(),
       '-',
       ...profiles.map((p, i) => ({ label: p.name + (p.id === defaultProfile() ? '（預設）' : ''), key: i < 9 ? `Ctrl+Shift+${i + 1}` : '', run: () => newTab({ profile: p.id }) })),
+      '-',
+      ...layoutMenuItems(),
       '-',
       { label: '設定', key: 'Ctrl+,', run: openSettings },
     ]);
@@ -1335,11 +1350,17 @@
   });
 
   // ---------- settings ----------
+  let backdropShown = 'none'; // what the window has now (the window starts with none)
   function applySettings() {
     const root = document.documentElement;
     const s = scheme();
     root.classList.toggle('light', !!s.light);
-    root.style.setProperty('--bg', s.background);
+    root.classList.toggle('glass', glass());
+    root.style.setProperty('--bg', glass() ? withAlpha(s.background, Math.max(0, Math.min(100, Number(settings.bgOpacity) || 0)) / 100) : s.background);
+    if (backdropShown !== settings.backdrop && T) {
+      backdropShown = settings.backdrop;
+      invoke('set_backdrop', { kind: glass() ? settings.backdrop : 'none' }).catch((err) => toast('無法套用背景效果', String(err)));
+    }
     root.style.setProperty('--fg', s.foreground);
     root.style.setProperty('--ui-scale', String((Number(settings.uiScale) || 100) / 100));
     root.style.setProperty('--side-w', `${settings.sideWidth}px`);
@@ -1441,7 +1462,7 @@
     showOutputs();
   }
   function showOutputs() {
-    const fmt = { fontSize: (v) => `${v} px`, lineHeight: (v) => Number(v).toFixed(2), letterSpacing: (v) => `${v} px`, padding: (v) => `${v} px`, bottomRows: (v) => `${v} 行`, uiScale: (v) => `${v}%` };
+    const fmt = { fontSize: (v) => `${v} px`, lineHeight: (v) => Number(v).toFixed(2), letterSpacing: (v) => `${v} px`, padding: (v) => `${v} px`, bottomRows: (v) => `${v} 行`, bgOpacity: (v) => `${v}%`, uiScale: (v) => `${v}%` };
     for (const o of $$('output', $('#settings'))) {
       const key = o.htmlFor.value.slice(2);
       o.textContent = (fmt[key] || String)(settings[key]);
@@ -1451,6 +1472,7 @@
   async function openSettings(page) {
     hideMenu();
     loadSettingsUi();
+    renderLayoutSettings();
     $('#settings').hidden = false;
     if (page) $(`#settings-nav button[data-page="${page}"]`)?.click();
     updatePreview();
@@ -1509,6 +1531,141 @@
   }
   $('#check-update').addEventListener('click', () => checkUpdate(true));
 
+  // ---------- layouts and session ----------
+  // A layout is the tabs with their splits, and each pane's shell, folder,
+  // assistant and (for saved layouts) a command to run once it has started.
+  // Saved layouts open from the ▾ menu; the last session's layout is kept
+  // in localStorage and reopened at start (settings → 操作).
+  const SESSION_KEY = 'winky.session.v1';
+  const paneOf = (el) => [...panes.values()].find((p) => p.el === el);
+  function snapNode(el) {
+    if (el.classList.contains('pane')) {
+      const p = paneOf(el);
+      return { flex: el.style.flex, pane: { profile: p.profile, launcher: p.launcher || null, cwd: p.cwd || null, cmd: p.startCmd || '' } };
+    }
+    const [a, b] = [...el.children].filter((c) => !c.classList.contains('divider'));
+    return { flex: el.style.flex, split: el.classList.contains('row') ? 'row' : 'col', a: snapNode(a), b: snapNode(b) };
+  }
+  function snapshot() {
+    const list = tabs.filter((t) => t.root.firstElementChild);
+    return {
+      active: Math.max(0, list.indexOf(active)),
+      tabs: list.map((t) => ({ focus: Math.max(0, panesIn(t).indexOf(t.focus)), root: snapNode(t.root.firstElementChild) })),
+    };
+  }
+  function buildNode(tab, node, made) {
+    if (node.pane) {
+      const pr = profiles.some((p) => p.id === node.pane.profile) ? node.pane.profile : defaultProfile();
+      const p = createPane(tab, { profile: pr, launcher: node.pane.launcher, cwd: node.pane.cwd });
+      p.startCmd = node.pane.cmd || '';
+      p.el.style.flex = node.flex || '1 1 0';
+      made.push(p);
+      return p.el;
+    }
+    const box = h('div', `split ${node.split === 'col' ? 'col' : 'row'}`);
+    box.style.flex = node.flex || '1 1 0';
+    const divider = h('div', 'divider');
+    box.append(buildNode(tab, node.a, made), divider, buildNode(tab, node.b, made));
+    attachDivider(divider, box, node.split === 'col' ? 'col' : 'row');
+    return box;
+  }
+  // Opens the layout's tabs after the ones open now. `run`: start each
+  // pane's command (saved layouts; a restored session runs nothing).
+  function openLayout(layout, { run = true } = {}) {
+    const opened = [];
+    for (const t of layout?.tabs || []) {
+      const tab = { id: ++seq, root: h('div', 'tabroot'), focus: null, title: '' };
+      panesEl.appendChild(tab.root);
+      tabs.push(tab);
+      const made = [];
+      tab.root.appendChild(buildNode(tab, t.root, made));
+      tab.root.classList.toggle('multi', made.length > 1);
+      if (!run) made.forEach((p) => { p.startCmd = ''; });
+      // Each tab is shown while its terminals open, so they measure their size.
+      showTab(tab);
+      made.forEach(startPane);
+      setFocus(made[t.focus] || made[0]);
+      opened.push(tab);
+    }
+    const show = opened[layout?.active] || opened[0];
+    if (show) showTab(show);
+    return opened.length;
+  }
+  // A pane's command, typed once its shell shows its first prompt (or after
+  // a few seconds, for shells that don't mark their prompt).
+  function runStartCmd(pane) {
+    const cmd = pane.startCmd;
+    if (!cmd || !pane.alive || pane.launcher) return;
+    pane.startCmd = '';
+    pane.savedCmd = cmd; // kept for "save layout"
+    sendText(pane, cmd + '\r');
+  }
+  function saveSession() {
+    try {
+      if (settings.restoreSession) localStorage.setItem(SESSION_KEY, JSON.stringify(snapshot()));
+      else localStorage.removeItem(SESSION_KEY);
+    } catch {}
+  }
+  setInterval(saveSession, 15000);
+  window.addEventListener('beforeunload', saveSession);
+  function lastSession() {
+    try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
+  }
+  function saveLayoutAs() {
+    const snap = snapshot();
+    // A pane keeps the command it was opened with from a layout.
+    const fill = (n, list) => { if (n.pane) { const p = list.shift(); n.pane.cmd = p?.savedCmd || p?.startCmd || ''; } else { fill(n.a, list); fill(n.b, list); } };
+    snap.tabs.forEach((t, i) => fill(t.root, panesIn(tabs.filter((x) => x.root.firstElementChild)[i])));
+    const name = prompt('配置名稱：', `配置 ${(settings.layouts || []).length + 1}`);
+    if (!name?.trim()) return;
+    settings.layouts = [...(settings.layouts || []).filter((l) => l.name !== name.trim()), { name: name.trim(), ...snap }];
+    save();
+    toast('已儲存配置', `「${name.trim()}」：${snap.tabs.length} 個分頁。到「設定 → 配置」可以為每個窗格設定啟動時執行的指令。`);
+  }
+  function layoutMenuItems() {
+    return [
+      ...(settings.layouts || []).map((l) => ({ label: `▦ ${l.name}`, run: () => openLayout(l) })),
+      { label: '儲存目前的分頁為配置…', run: saveLayoutAs },
+    ];
+  }
+  // Settings → 配置: rename, delete, and each pane's command.
+  function renderLayoutSettings() {
+    const box = $('#layout-list');
+    if (!box) return;
+    box.textContent = '';
+    const list = settings.layouts || [];
+    if (!list.length) box.appendChild(h('p', 'muted', '還沒有配置。在 ▾ 選單選「儲存目前的分頁為配置…」。'));
+    list.forEach((l, li) => {
+      const card = h('div', 'layout-card');
+      const head = h('div', 'layout-head');
+      const name = Object.assign(h('input'), { value: l.name, spellcheck: false });
+      name.addEventListener('change', () => { l.name = name.value.trim() || l.name; save(); });
+      const open = h('button', '', '開啟');
+      open.addEventListener('click', () => { closeSettings(); openLayout(l); });
+      const del = h('button', 'danger', '刪除');
+      del.addEventListener('click', () => { if (confirm(`刪除配置「${l.name}」？`)) { settings.layouts.splice(li, 1); save(); renderLayoutSettings(); } });
+      head.append(name, open, del);
+      card.appendChild(head);
+      l.tabs.forEach((t, ti) => {
+        const panesOf = [];
+        const walk = (n) => (n.pane ? panesOf.push(n.pane) : (walk(n.a), walk(n.b)));
+        walk(t.root);
+        panesOf.forEach((p, pi) => {
+          const row = h('label', 'row layout-pane');
+          const what = p.launcher ? AI[p.launcher].name : profileOf(p.profile).name;
+          row.appendChild(h('span', 'muted', `分頁 ${ti + 1}${panesOf.length > 1 ? ` · 窗格 ${pi + 1}` : ''}：${what}${p.cwd ? ` — ${p.cwd}` : ''}`));
+          if (!p.launcher) {
+            const cmd = Object.assign(h('input'), { value: p.cmd || '', placeholder: '啟動後執行的指令（可留空），例如 npm run dev', spellcheck: false });
+            cmd.addEventListener('change', () => { p.cmd = cmd.value; save(); });
+            row.appendChild(cmd);
+          }
+          card.appendChild(row);
+        });
+      });
+      box.appendChild(card);
+    });
+  }
+
   // ---------- window ----------
   async function closeWindow() {
     if (appWindow) { try { await appWindow.destroy(); return; } catch {} try { await appWindow.close(); } catch {} }
@@ -1516,7 +1673,8 @@
   }
   appWindow?.onCloseRequested?.((ev) => {
     const n = panes.size;
-    if (settings.confirmClose && (tabs.length > 1 || n > 1) && !confirm(`要關閉 ${tabs.length} 個分頁（${n} 個終端機）嗎？`)) ev.preventDefault();
+    if (settings.confirmClose && (tabs.length > 1 || n > 1) && !confirm(`要關閉 ${tabs.length} 個分頁（${n} 個終端機）嗎？`)) { ev.preventDefault(); return; }
+    saveSession();
   });
   window.addEventListener('focus', () => {
     const p = focusPane();
@@ -1531,10 +1689,13 @@
     fillOtherSelects();
     bindSettings();
     applySettings();
-    const dir = await invoke('take_start_dir').catch(() => '');
+    const start = await invoke('take_start_dir').catch(() => ({ dir: '', asked: false }));
+    const dir = start.dir;
     side.root = dir || '';
     nav.load().then(() => side.root && nav.reveal(side.root));
-    newTab({ cwd: dir || null });
+    // Last time's tabs, then (when opened from Explorer) a tab in that folder.
+    const restored = settings.restoreSession ? openLayout(lastSession(), { run: false }) : 0;
+    if (!restored || start.asked) newTab({ cwd: dir || null });
     if (settings.autoUpdate && T) setTimeout(() => checkUpdate(false), 4000);
   })();
 
@@ -1557,7 +1718,7 @@
           case 'app_info': return { version: '0.1.0-dev', os: 'linux', windows_build: 0 };
           case 'profiles': return [{ id: 'default', name: 'bash' }, { id: 'zsh', name: 'zsh' }];
           case 'assistants': return [{ id: 'claude', installed: true }, { id: 'codex', installed: false }];
-          case 'take_start_dir': return '/home/demo';
+          case 'take_start_dir': return { dir: '/home/demo', asked: false };
           case 'fonts': return [{ family: 'DejaVu Sans Mono', mono: true }, { family: 'Liberation Mono', mono: true }, { family: 'Noto Sans CJK TC', mono: false }];
           case 'places': return { home: '/home/demo', home_label: '常用', pc: '本機', gallery: { label: '圖庫', path: 'shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}', shell: true }, network: { label: '網路', path: 'shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}', shell: true }, linux: { label: 'Linux', path: '' }, distros: [{ label: 'Ubuntu', path: '/home' }], cloud: [{ label: 'OneDrive - 個人', path: '/home/demo/Documents' }], pinned: [{ label: 'Projects', path: '/home/demo/Projects', icon: 'folder' }, { label: 'Downloads', path: '/home/demo/Downloads', icon: 'download' }, { label: '資源回收筒', path: 'shell:::{645FF040-5081-101B-9F08-00AA002F954E}', shell: true }], drives: [{ label: '/', path: '/', icon: 'drive' }] };
           case 'shell_icon': return null;

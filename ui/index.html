@@ -64,6 +64,7 @@
         <button data-page="look">外觀</button>
         <button data-page="shell">Shell 與啟動</button>
         <button data-page="behaviour">操作</button>
+        <button data-page="layouts">配置</button>
         <button data-page="ai">AI 助理</button>
         <button data-page="keys">快捷鍵</button>
         <button data-page="about">關於與更新</button>
@@ -121,6 +122,17 @@
             <input type="range" id="s-bottomRows" min="0" max="3" step="1">
           </label>
           <label class="row check"><input type="checkbox" id="s-gpu">使用 GPU 繪製（WebGL，速度較快）</label>
+          <label class="row">視窗背景效果
+            <select id="s-backdrop">
+              <option value="none">無（不透明）</option>
+              <option value="mica">雲母 Mica（Windows 11）</option>
+              <option value="acrylic">壓克力 Acrylic（模糊透出桌面）</option>
+            </select>
+          </label>
+          <label class="row">終端機背景不透明度 <output for="s-bgOpacity"></output>
+            <input type="range" id="s-bgOpacity" min="0" max="100" step="5">
+          </label>
+          <p class="muted">開啟背景效果後，終端機背景會依上面的不透明度透出雲母或壓克力效果。雲母需要 Windows 11；壓克力在部分 Windows 10 電腦上拖曳視窗時可能較不順。</p>
         </section>
         <section data-page="shell">
           <label class="row">預設 Shell
@@ -152,12 +164,17 @@
           <label class="row check"><input type="checkbox" id="s-sidebar">顯示左側檔案總覽</label>
           <label class="row check"><input type="checkbox" id="s-follow">檔案總覽跟隨目前終端機的資料夾</label>
           <label class="row check"><input type="checkbox" id="s-autoUpdate">啟動時自動檢查更新</label>
+          <label class="row check"><input type="checkbox" id="s-restoreSession">啟動時還原上次的分頁與分割（不會重新執行指令）</label>
           <label class="row check"><input type="checkbox" id="s-cmdNotify">指令執行較久時，完成或失敗就通知我（視窗不在前景時）</label>
           <label class="row">「執行較久」是指超過（秒）
             <input type="number" id="s-cmdNotifySec" min="1" max="3600" step="1">
           </label>
           <p class="muted">PowerShell 與命令提示字元的每個指令和它的輸出是一個區塊：左邊的細線綠色表示成功、紅色表示失敗；失敗的指令右側有「交給 Claude 修正」。Shift+右鍵（或設定成右鍵選單）點在區塊上可以拷貝指令、拷貝輸出、重新執行。</p>
           <button id="s-reset" class="danger">重設所有設定</button>
+        </section>
+        <section data-page="layouts">
+          <p class="muted">配置會記住分頁、分割、各窗格的 Shell 與資料夾，還有 Claude Code／Codex 窗格。從分頁列的 ▾ 選單開啟或儲存；這裡可以改名、刪除，並為每個窗格設定開啟後執行的指令（例如 <code>npm run dev</code>）。</p>
+          <div id="layout-list"></div>
         </section>
         <section data-page="ai">
           <label class="row">開啟 Claude Code／Codex 時

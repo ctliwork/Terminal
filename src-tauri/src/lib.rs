@@ -35,11 +35,18 @@ fn clean_dir(d: &str) -> String {
 #[derive(Default)]
 struct StartDir(Mutex<Option<String>>);
 
+#[derive(Serialize)]
+struct Start {
+    dir: String,
+    /// A folder was asked for (Explorer's "Open in Winky"), not just home.
+    asked: bool,
+}
+
 /// The folder for the first tab: the one asked for, once.
 #[tauri::command]
-fn take_start_dir(start: State<'_, StartDir>) -> String {
+fn take_start_dir(start: State<'_, StartDir>) -> Start {
     let asked = start.0.lock().unwrap().take();
-    pty::start_dir(asked.as_deref()).to_string_lossy().to_string()
+    Start { dir: pty::start_dir(asked.as_deref()).to_string_lossy().to_string(), asked: asked.is_some() }
 }
 
 #[derive(Serialize)]
@@ -134,6 +141,20 @@ fn pty_resize(sessions: State<'_, pty::Sessions>, id: u32, cols: u16, rows: u16)
 async fn pty_close(sessions: State<'_, pty::Sessions>, id: u32) -> Result<(), String> {
     sessions.close(id);
     Ok(())
+}
+
+/// The window's backdrop: Windows 11's Mica, Acrylic (blurred desktop), or
+/// none. The window is transparent (tauri.conf.json); the page paints an
+/// opaque background unless one of these is on.
+#[tauri::command]
+fn set_backdrop(window: tauri::WebviewWindow, kind: String) -> Result<(), String> {
+    use tauri::window::{Effect, EffectsBuilder};
+    let effect = match kind.as_str() {
+        "mica" => Some(Effect::Mica),
+        "acrylic" => Some(Effect::Acrylic),
+        _ => None,
+    };
+    window.set_effects(effect.map(|e| EffectsBuilder::new().effect(e).build())).map_err(|e| e.to_string())
 }
 
 // ---------- file sidebar (see files.rs) ----------
@@ -276,7 +297,7 @@ pub fn run() {
         .manage(StartDir(Mutex::new(dir_arg(&args))))
         .invoke_handler(tauri::generate_handler![
             take_start_dir, app_info, profiles, assistants, notify, pty_open, pty_write, pty_resize, pty_close,
-            list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
+            set_backdrop, list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Winky");

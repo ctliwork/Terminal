@@ -99,7 +99,8 @@ pub fn places() -> Places {
     out
 }
 
-pub const HOME_CLSID: &str = "f874310e-b6b7-47dc-bc84-b9e6b38f5903";
+#[cfg_attr(not(windows), allow(dead_code))]
+const HOME_CLSID: &str = "f874310e-b6b7-47dc-bc84-b9e6b38f5903";
 #[cfg_attr(not(windows), allow(dead_code))]
 const GALLERY_CLSID: &str = "e88865ea-0e1c-4e20-9aa6-edcd0212c87c";
 #[cfg_attr(not(windows), allow(dead_code))]
