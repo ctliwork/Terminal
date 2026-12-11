@@ -3,8 +3,8 @@
 #   python3 scripts/make-icon.py app-icon.png
 #   npx tauri icon app-icon.png -o src-tauri/icons
 #
-# A dark window tile with a title bar, and the terminal prompt ">_" in a
-# glowing cyan-to-violet neon gradient.
+# Winky: a dark window tile with a title bar, and the terminal prompt ">_"
+# as a winking face in a glowing cyan-to-violet neon gradient.
 import sys
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -58,15 +58,39 @@ for i, c in enumerate([(255, 95, 87), (254, 188, 46), (40, 200, 64)]):
     x, r = 210 + i * 82, 27
     d.ellipse((U(x - r), U(165 - r), U(x + r), U(165 + r)), fill=c)
 
-# The prompt ">_" as a mask, filled with the gradient, with a glow behind.
+# The prompt ">_" as a winking face: ">" is the closed (winking) eye, a
+# round open eye beside it, and "_" curls up at the end into a smirk.
 glyph = Image.new('L', (W, W), 0)
 g = ImageDraw.Draw(glyph)
-chev = [(U(270), U(400)), (U(450), U(567)), (U(270), U(734))]
-g.line(chev, fill=255, width=U(84), joint='curve')
+
+
+def dot(x, y, r):
+    g.ellipse((U(x - r), U(y - r), U(x + r), U(y + r)), fill=255)
+
+
+# ">" — the winking eye.
+chev = [(250, 395), (420, 505), (250, 615)]
+g.line([(U(x), U(y)) for x, y in chev], fill=255, width=U(74), joint='curve')
 for x, y in (chev[0], chev[2]):
-    r = U(42)
-    g.ellipse((x - r, y - r, x + r, y + r), fill=255)
-g.rounded_rectangle((U(510), U(685), U(760), U(767)), U(41), fill=255)
+    dot(x, y, 37)
+# The open eye.
+dot(660, 505, 78)
+# "_" — the cursor, turning up at the right into a smirk: a straight bar,
+# then a smooth curve (a quadratic Bezier), drawn as round-capped strokes.
+def stroke(points, width):
+    pts = [(U(x), U(y)) for x, y in points]
+    g.line(pts, fill=255, width=U(width), joint='curve')
+    for x, y in points:
+        dot(x, y, width / 2)
+
+
+curve = []
+(x0, y0), (cx, cy), (x1, y1) = (560, 745), (700, 745), (748, 672)
+for i in range(41):
+    t = i / 40
+    curve.append(((1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t * t * x1,
+                  (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t * t * y1))
+stroke([(330, 745)] + curve, 74)
 
 grad = diagonal(CYAN, VIOLET)
 for blur, alpha in ((60, 0.9), (22, 0.8)):
@@ -80,5 +104,8 @@ img.alpha_composite(solid)
 core = Image.new('RGBA', (W, W), (255, 255, 255, 0))
 core.putalpha(glyph.filter(ImageFilter.MinFilter(U(11) | 1)).filter(ImageFilter.MinFilter(U(11) | 1)).filter(ImageFilter.GaussianBlur(U(10))).point(lambda a: int(a * 0.55)))
 img.alpha_composite(core)
+# A catch-light in the open eye makes the wink read at a glance.
+d = ImageDraw.Draw(img)
+d.ellipse((U(672), U(452), U(712), U(492)), fill=(255, 255, 255, 235))
 
 img.resize((1024, 1024), Image.LANCZOS).save(sys.argv[1] if len(sys.argv) > 1 else 'app-icon.png')

@@ -112,7 +112,10 @@ body.no-side #sidebar, body.no-side #side-resizer { display: none; }
 .split.col > .divider { height: 1px; cursor: row-resize; }
 .divider:hover, .divider.drag { background: var(--accent); }
 .pane { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--bg); }
-.pane .xt-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+/* content-box: xterm's fit reads this box's computed height as the space for
+   rows; with border-box that would include the padding, giving one row too
+   many and cutting off the bottom line (e.g. Claude Code's input box). */
+.pane .xt-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; box-sizing: content-box; }
 .pane .xterm { height: 100%; }
 .multi .pane::after { content: ''; position: absolute; inset: 0; pointer-events: none; border: 1px solid transparent; }
 .multi .pane.focus::after { border-color: var(--accent); }

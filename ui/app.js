@@ -20,7 +20,7 @@
   const DEFAULTS = {
     fontFamily: 'Cascadia Mono', fontCustom: '', allFonts: false, cjkFont: '', fontSize: 14, lineHeight: 1.2, letterSpacing: 0,
     fontWeight: 'normal', fontWeightBold: 'bold', uiScale: 100,
-    scheme: 'campbell', cursorStyle: 'bar', cursorBlink: true, padding: 6, gpu: true,
+    scheme: 'campbell', cursorStyle: 'bar', cursorBlink: true, padding: 6, bottomRows: 1, gpu: true,
     profile: '', newTabDir: 'current', customDir: '', scrollback: 10000,
     aiOpenIn: 'split', aiNotify: true, aiFixPrompt: '請幫我找出這個錯誤的原因並修正：',
     copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
@@ -90,6 +90,15 @@
       minimumContrastRatio: 1,
       rightClickSelectsWord: false,
     };
+  }
+
+  // The space around the text, with empty rows kept below the last line so
+  // a prompt or input box (Claude Code, Codex) doesn't sit on the bottom edge.
+  function hostPadding() {
+    const o = termOptions();
+    const p = Number(settings.padding) || 0;
+    const rows = Math.max(0, Math.min(5, Number(settings.bottomRows) || 0));
+    return `${p}px ${p}px ${p + Math.ceil(o.fontSize * o.lineHeight) * rows}px ${p}px`;
   }
 
   // ---------- profiles and paths ----------
@@ -185,7 +194,7 @@
     xt.loadAddon(pane.search);
     xt.loadAddon(new window.WebLinksAddon.WebLinksAddon((ev, uri) => { ev.preventDefault?.(); invoke('open_path', { path: uri }).catch(() => {}); }));
     try { xt.loadAddon(new window.Unicode11Addon.Unicode11Addon()); xt.unicode.activeVersion = '11'; } catch {}
-    pane.host.style.padding = `${settings.padding}px`;
+    pane.host.style.padding = hostPadding();
     xt.open(pane.host);
     setGpu(pane, settings.gpu);
     pane.search.onDidChangeResults?.(({ resultIndex, resultCount }) => {
@@ -1104,7 +1113,7 @@
     for (const p of panes.values()) {
       if (!p.xt) continue;
       for (const [k, v] of Object.entries(opts)) if (k !== 'scrollback' || p.xt.options.scrollback !== v) p.xt.options[k] = v;
-      p.host.style.padding = `${settings.padding}px`;
+      p.host.style.padding = hostPadding();
       setGpu(p, settings.gpu);
       fitPane(p);
     }
@@ -1196,7 +1205,7 @@
     showOutputs();
   }
   function showOutputs() {
-    const fmt = { fontSize: (v) => `${v} px`, lineHeight: (v) => Number(v).toFixed(2), letterSpacing: (v) => `${v} px`, padding: (v) => `${v} px`, uiScale: (v) => `${v}%` };
+    const fmt = { fontSize: (v) => `${v} px`, lineHeight: (v) => Number(v).toFixed(2), letterSpacing: (v) => `${v} px`, padding: (v) => `${v} px`, bottomRows: (v) => `${v} 行`, uiScale: (v) => `${v}%` };
     for (const o of $$('output', $('#settings'))) {
       const key = o.htmlFor.value.slice(2);
       o.textContent = (fmt[key] || String)(settings[key]);
