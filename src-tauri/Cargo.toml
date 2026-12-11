@@ -23,9 +23,21 @@ base64 = "0.22"
 portable-pty = "0.9"
 dirs = "6"
 fontdb = "0.23"
+png = "0.17"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Console"] }
+windows = { version = "0.61", features = [
+  "Win32_System_Console",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_FileSystem",
+  "Win32_Foundation",
+] }
 
 [profile.release]
 lto = true

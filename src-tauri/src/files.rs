@@ -1,8 +1,7 @@
-//! The file sidebar: folder listings, the places to start from (home,
-//! drives), and the fonts installed for the font setting.
+//! The file sidebar: folder listings, and the fonts installed for the font setting.
 
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Entry {
@@ -13,6 +12,9 @@ pub struct Entry {
     pub size: u64,
     /// Seconds since 1970, 0 when unknown.
     pub modified: u64,
+    /// A folder with its own icon (a desktop.ini), so the sidebar asks the
+    /// shell for it rather than showing the usual folder icon.
+    pub special: bool,
 }
 
 #[cfg(windows)]
@@ -48,42 +50,13 @@ pub fn list(dir: &Path, show_hidden: bool) -> Result<Vec<Entry>, String> {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            Some(Entry { name, path: path.to_string_lossy().to_string(), dir: meta.is_dir(), hidden, size: if meta.is_dir() { 0 } else { meta.len() }, modified })
+            let dir = meta.is_dir();
+            let special = cfg!(windows) && dir && path.join("desktop.ini").is_file();
+            Some(Entry { name, path: path.to_string_lossy().to_string(), dir, hidden, size: if dir { 0 } else { meta.len() }, modified, special })
         })
         .collect();
     out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
-}
-
-#[derive(Serialize)]
-pub struct Place {
-    pub name: String,
-    pub path: String,
-}
-
-/// Home, Desktop, Documents, Downloads and the drives (or `/` elsewhere).
-pub fn places() -> Vec<Place> {
-    let mut out = Vec::new();
-    let mut add = |name: &str, p: Option<PathBuf>| {
-        if let Some(p) = p.filter(|p| p.is_dir()) {
-            out.push(Place { name: name.into(), path: p.to_string_lossy().to_string() });
-        }
-    };
-    add("家目錄", dirs::home_dir());
-    add("桌面", dirs::desktop_dir());
-    add("文件", dirs::document_dir());
-    add("下載", dirs::download_dir());
-    if cfg!(windows) {
-        for letter in b'A'..=b'Z' {
-            let root = format!("{}:\\", letter as char);
-            if Path::new(&root).is_dir() {
-                out.push(Place { name: format!("本機磁碟 ({}:)", letter as char), path: root });
-            }
-        }
-    } else {
-        out.push(Place { name: "/".into(), path: "/".into() });
-    }
-    out
 }
 
 /// The parent folder, for the sidebar's "up" button.
@@ -136,8 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn places_and_parent() {
-        assert!(!places().is_empty());
+    fn parent_folder() {
         let tmp = std::env::temp_dir().join("x");
         assert_eq!(parent(&tmp.to_string_lossy()), Some(std::env::temp_dir().to_string_lossy().trim_end_matches(std::path::MAIN_SEPARATOR).to_string()));
     }

@@ -87,6 +87,14 @@ function global:prompt {
   if ($loc.Provider.Name -eq 'FileSystem') { "$([char]27)]9;9;`"$($loc.ProviderPath)`"$([char]27)\" + $out } else { $out }
 }"#;
 
+/// Colors `ls` / `dir` in PowerShell like Linux's ls (see the script).
+const PS_LS_COLORS: &str = include_str!("ls-colors.ps1");
+
+/// What every PowerShell pane runs first.
+fn ps_startup() -> String {
+    format!("{PS_LS_COLORS}\n{PS_CWD_HOOK}")
+}
+
 /// The same for Command Prompt, through its PROMPT variable ($e is Escape).
 const CMD_PROMPT: &str = "$e]9;9;$P$e\\$P$G";
 
@@ -168,7 +176,7 @@ fn command(id: &str, cwd: &Path, launcher: Option<Launcher>) -> CommandBuilder {
         "pwsh" | "powershell" => {
             // EncodedCommand passes the script as one argument through
             // Windows command-line quoting, without changing execution policy.
-            let utf16: Vec<u8> = PS_CWD_HOOK.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let utf16: Vec<u8> = ps_startup().encode_utf16().flat_map(u16::to_le_bytes).collect();
             cmd.arg("-NoExit");
             cmd.arg("-EncodedCommand");
             cmd.arg(base64::engine::general_purpose::STANDARD.encode(utf16));
@@ -200,7 +208,7 @@ fn assistant_command(id: &str, launcher: Launcher) -> CommandBuilder {
         cmd = CommandBuilder::new(&ps.program);
         cmd.arg("-NoLogo");
         cmd.arg("-NoExit");
-        let script = format!("{PS_CWD_HOOK}\n{}", assistant_script(launcher));
+        let script = format!("{}\n{}", ps_startup(), assistant_script(launcher));
         let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
         cmd.arg("-EncodedCommand");
         cmd.arg(base64::engine::general_purpose::STANDARD.encode(utf16));

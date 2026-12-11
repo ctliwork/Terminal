@@ -1,5 +1,6 @@
 mod files;
 mod pty;
+mod shell;
 
 use serde::Serialize;
 use std::sync::Mutex;
@@ -145,8 +146,14 @@ async fn list_dir(path: String, show_hidden: bool) -> Result<Vec<files::Entry>, 
 }
 
 #[tauri::command]
-fn places() -> Vec<files::Place> {
-    files::places()
+async fn places() -> shell::Places {
+    tauri::async_runtime::spawn_blocking(shell::places).await.unwrap()
+}
+
+/// The icon Windows shows for a file, folder or drive (PNG data URL).
+#[tauri::command]
+async fn shell_icon(path: String, size: i32) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || shell::icon(&path, size)).await.ok().flatten()
 }
 
 #[tauri::command]
@@ -268,7 +275,7 @@ pub fn run() {
         .manage(StartDir(Mutex::new(dir_arg(&args))))
         .invoke_handler(tauri::generate_handler![
             take_start_dir, app_info, profiles, assistants, notify, pty_open, pty_write, pty_resize, pty_close,
-            list_dir, places, parent_dir, fonts, open_path, reveal, check_update, install_update
+            list_dir, places, shell_icon, parent_dir, fonts, open_path, reveal, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Winky");

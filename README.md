@@ -14,11 +14,12 @@
 
 ## 功能
 
-- **左側檔案總覽**：樹狀展開資料夾；預設跟著目前終端機的資料夾走（PowerShell、命令提示字元打 `cd` 後自動切換）
+- **左側檔案總覽**：上方是跟 Windows 檔案總管（及 Winfinder）一樣的導覽窗格：家目錄、OneDrive、釘選到快速存取的資料夾、本機與各磁碟機，資料夾就地展開，圖示用 Windows 本身的圖示；下方是目前資料夾的內容，預設跟著目前終端機的資料夾走（PowerShell、命令提示字元打 `cd` 後自動切換）
   - 按兩下資料夾：在終端機 `cd` 過去；按兩下檔案：用預設程式開啟
   - 把檔案或資料夾拖到終端機：貼上路徑（自動加引號；WSL 轉成 `/mnt/c/...`、Git Bash 轉成 `/c/...`）
   - 右鍵：在新分頁開啟、在分割窗格開啟、貼上路徑、拷貝路徑、在檔案總管中顯示、設為根目錄
-  - 上一層、常用位置與磁碟機、顯示隱藏檔、拖曳邊線調整寬度、Ctrl+Shift+E 開關
+  - 上一層、顯示隱藏檔、拖曳邊線調整寬度與導覽窗格高度、Ctrl+Shift+E 開關
+- **彩色 `ls`／`dir`**（PowerShell）：像 Linux 一樣，資料夾藍色、程式綠色、壓縮檔紅色、圖片影片洋紅、音樂青色、捷徑連結青色（PowerShell 7.2 以上用 `$PSStyle.FileInfo`，Windows PowerShell 5.1 用自訂的格式檔）
 - **Claude Code／Codex 整合**
   - 一鍵開啟：分頁列的 ✳ 按鈕、Ctrl+Shift+A、檔案總覽右鍵「在此開 Claude Code／Codex」；預設在目前窗格右邊分割（設定 → AI 助理可改成新分頁）。助理結束後窗格留下同一資料夾的 PowerShell
   - 狀態指示：分頁上藍色轉動＝工作中、綠色＝已完成、橘色＝需要你回應；不在畫面上時跳出 Windows 通知並讓工作列按鈕閃爍。也接收 Claude Code／Codex 送出的終端機通知（OSC 9、OSC 777）與響鈴
@@ -54,6 +55,8 @@ npm run build    # 產生安裝檔：src-tauri/target/release/bundle/nsis/*.exe
 | 介面（分頁、窗格、檔案總覽、設定、更新提示） | `ui/app.js`、`ui/styles.css`、`ui/index.html` |
 | 終端機工作階段（ConPTY、Shell 偵測、目前資料夾回報） | `src-tauri/src/pty.rs` |
 | 檔案總覽與字型清單 | `src-tauri/src/files.rs` |
+| 導覽窗格的位置（快速存取、OneDrive、磁碟機）與 Windows 圖示 | `src-tauri/src/shell.rs` |
+| PowerShell 的彩色 `ls` | `src-tauri/src/ls-colors.ps1` |
 | Tauri 指令、單一執行個體、自動更新 | `src-tauri/src/lib.rs` |
 | 安裝程式（檔案總管右鍵選單） | `src-tauri/windows/hooks.nsh` |
 | 圖示 | `scripts/make-icon.py` → `npx tauri icon` |

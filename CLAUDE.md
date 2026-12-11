@@ -12,6 +12,8 @@ Rust (Tauri 2) terminal for Windows with a file sidebar. Read README.md first.
 ## Code
 
 - `src-tauri/src/pty.rs`: shells in ConPTY; PowerShell/cmd report their folder with OSC 9;9 so the sidebar follows `cd`.
+- `src-tauri/src/shell.rs`: the sidebar's Explorer-style places (Quick Access pins, OneDrive, drives) and Windows shell icons, ported from Winfinder.
+- `src-tauri/src/ls-colors.ps1`: run in every PowerShell pane; Linux-like `ls` colors.
 - `ui/app.js`: one file, no build step; xterm.js and addons are vendored in `ui/vendor/xterm` (6.0.0).
   Opening `ui/index.html` in a browser uses the built-in mock backend (bottom of app.js) for quick UI checks.
 - Tests: `cd src-tauri && cargo test` (also runs a real shell in a pty).
