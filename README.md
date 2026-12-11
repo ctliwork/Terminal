@@ -69,7 +69,7 @@ npm run build    # 產生安裝檔：src-tauri/target/release/bundle/nsis/*.exe
 
 **一次性設定：**
 
-- repo 的 Settings → Secrets and variables → Actions 加上 `TAURI_SIGNING_PRIVATE_KEY`。目前的公鑰與 Winfinder 相同，所以放 Winfinder 用的同一把私鑰即可（若想用新的一把：`npx tauri signer generate`，再把公鑰換進 `src-tauri/tauri.conf.json`；有密碼的話另加 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）
+- repo 的 Settings → Secrets and variables → Actions 加上 `TAURI_SIGNING_PRIVATE_KEY`：Terminal 專用的更新私鑰（`terminal.key`，用 `npx @tauri-apps/cli signer generate -w terminal.key` 產生，無密碼）。公鑰在 `src-tauri/tauri.conf.json`。私鑰不在 repo 裡，請另外備份；遺失後已安裝的版本就收不到更新
 - 自動更新要能匿名下載 Release，所以這個 repo 要是公開的（或把 `tauri.conf.json` 的 `endpoints` 指向公開的位置）
 
 CI（`.github/workflows/ci.yml`）在每次推送時於 Windows 與 Linux 跑測試，並把 Windows 安裝檔存成 artifact 供試裝。
