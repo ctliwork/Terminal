@@ -1,12 +1,12 @@
 [package]
-name = "terminal"
+name = "winky"
 version = "0.1.0"
 description = "A tabbed terminal for Windows, written in Rust"
 edition = "2021"
 rust-version = "1.80"
 
 [lib]
-name = "terminal_lib"
+name = "winky_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

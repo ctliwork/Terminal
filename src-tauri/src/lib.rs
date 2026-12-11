@@ -9,7 +9,7 @@ use tauri_plugin_updater::UpdaterExt;
 // ---------- start folder ----------
 
 /// The folder asked for on the command line: `--dir=X`, `--dir X` or a bare
-/// folder path (as File Explorer's "Open in Terminal" passes it).
+/// folder path (as File Explorer's "Open in Winky" passes it).
 fn dir_arg(args: &[String]) -> Option<String> {
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -271,7 +271,7 @@ pub fn run() {
             list_dir, places, parent_dir, fonts, open_path, reveal, check_update, install_update
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Terminal");
+        .expect("error while running Winky");
 }
 
 #[cfg(test)]
@@ -279,7 +279,7 @@ mod tests {
     use super::*;
 
     fn args(a: &[&str]) -> Vec<String> {
-        std::iter::once("Terminal.exe").chain(a.iter().copied()).map(String::from).collect()
+        std::iter::once("Winky.exe").chain(a.iter().copied()).map(String::from).collect()
     }
 
     #[test]

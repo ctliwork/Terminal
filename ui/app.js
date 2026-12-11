@@ -303,7 +303,7 @@
 
   function tabTitle(tab) {
     const p = tab.focus || panesIn(tab)[0];
-    if (!p) return 'Terminal';
+    if (!p) return 'Winky';
     const prof = profileOf(p.profile).name;
     if (p.launcher) return p.cwd ? `${AI[p.launcher].name} — ${baseName(p.cwd)}` : AI[p.launcher].name;
     const t = (p.title || '').trim();
@@ -339,7 +339,7 @@
     if (active) {
       const t = tabTitle(active);
       document.title = t;
-      appWindow?.setTitle?.(`${t} — Terminal`).catch?.(() => {});
+      appWindow?.setTitle?.(`${t} — Winky`).catch?.(() => {});
     }
   }
 
@@ -1320,7 +1320,7 @@
           case 'pty_open':
             lines[a.id] = { buf: '', cwd: a.cwd || '/home/demo', ai: a.launcher };
             if (a.launcher) setTimeout(() => emit('pty-data', { id: a.id, data: enc(`\x1b[38;5;209m✳ Welcome to ${a.launcher === 'claude' ? 'Claude Code' : 'Codex'}\x1b[0m (preview)\r\n  cwd: ${lines[a.id].cwd}\r\n\r\n> `) }), 30);
-            else setTimeout(() => emit('pty-data', { id: a.id, data: enc(`Welcome to Terminal (browser preview)\r\n${prompt(a.id)}`) }), 30);
+            else setTimeout(() => emit('pty-data', { id: a.id, data: enc(`Welcome to Winky (browser preview)\r\n${prompt(a.id)}`) }), 30);
             return null;
           case 'pty_write': {
             const l = lines[a.id];

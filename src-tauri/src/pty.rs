@@ -131,7 +131,7 @@ try {{
     if (Test-Path -LiteralPath $shim -PathType Leaf) {{ $tool = $shim }}
   }}
   & $tool
-}} catch {{ Write-Host ('Terminal: ' + $_.Exception.Message) -ForegroundColor Red }}"#,
+}} catch {{ Write-Host ('Winky: ' + $_.Exception.Message) -ForegroundColor Red }}"#,
         launcher.command()
     )
 }
@@ -183,7 +183,7 @@ fn command(id: &str, cwd: &Path, launcher: Option<Launcher>) -> CommandBuilder {
 fn term_env(cmd: &mut CommandBuilder) {
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    cmd.env("TERM_PROGRAM", "RustTerminal");
+    cmd.env("TERM_PROGRAM", "Winky");
 }
 
 /// An assistant in a shell that stays when it ends: PowerShell on Windows

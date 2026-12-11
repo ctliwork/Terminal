@@ -1,5 +1,5 @@
 {
-  "name": "terminal",
+  "name": "winky",
   "version": "0.1.0",
   "description": "A tabbed terminal for Windows, written in Rust",
   "private": true,

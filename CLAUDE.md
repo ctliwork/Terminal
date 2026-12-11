@@ -1,4 +1,6 @@
-# Terminal
+# Winky
+
+Formerly "Terminal" (up to v0.1.3); the app identifier stays `com.ctliwork.terminal` so settings carry over.
 
 Rust (Tauri 2) terminal for Windows with a file sidebar. Read README.md first.
 

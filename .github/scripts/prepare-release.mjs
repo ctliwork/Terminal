@@ -34,7 +34,7 @@ const conf = JSON.parse(fs.readFileSync(confPath, 'utf8'));
 conf.version = version;
 fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + '\n');
 
-const notes = (process.env.RELEASE_NOTES || '').trim() || '下載 Terminal_x64-setup.exe 安裝。已安裝的版本會自動提示更新。';
+const notes = (process.env.RELEASE_NOTES || '').trim() || '下載 Winky_x64-setup.exe 安裝。已安裝的版本會自動提示更新。';
 const delimiter = `NOTES_${randomUUID()}`;
 fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=${tag}\nnotes<<${delimiter}\n${notes}\n${delimiter}\n`);
 fs.appendFileSync(process.env.GITHUB_ENV, `VERSION=${version}\nTAG=${tag}\n`);

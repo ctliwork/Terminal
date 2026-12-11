@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: terminal-release
+  group: winky-release
   cancel-in-progress: false
 
 jobs:
@@ -51,7 +51,7 @@ jobs:
         with:
           releaseCommitish: ${{ github.sha }}
           tagName: ${{ steps.prepare.outputs.tag }}
-          releaseName: Terminal v${{ steps.prepare.outputs.version }}
+          releaseName: Winky v${{ steps.prepare.outputs.version }}
           releaseBody: ${{ steps.prepare.outputs.notes }}
           releaseDraft: false
           prerelease: false
@@ -63,8 +63,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          cp src-tauri/target/release/bundle/nsis/*.exe Terminal_x64-setup.exe
-          gh release upload "$TAG" Terminal_x64-setup.exe --clobber
+          cp src-tauri/target/release/bundle/nsis/*.exe Winky_x64-setup.exe
+          # The old name too, so links from before the rename keep working.
+          cp Winky_x64-setup.exe Terminal_x64-setup.exe
+          gh release upload "$TAG" Winky_x64-setup.exe Terminal_x64-setup.exe --clobber
           gh release download "$TAG" --pattern latest.json --dir updater-check --clobber
           node .github/scripts/verify-release.mjs
       - name: Keep built bundles if publishing fails

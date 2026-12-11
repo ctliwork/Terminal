@@ -1,10 +1,12 @@
-<p align="center"><img src="docs/logo.png" width="160" alt="Terminal"></p>
+<p align="center"><img src="docs/logo.png" width="160" alt="Winky"></p>
 
 <p align="center"><img src="docs/preview-browser.png" width="720" alt="介面預覽"></p>
 
-# Terminal
+# Winky
 
-**下載安裝：** [Terminal_x64-setup.exe](https://github.com/ctliwork/Terminal/releases/latest/download/Terminal_x64-setup.exe)（Windows 10／11，64 位元）
+原名 Terminal（v0.1.3 以前）。已安裝 Terminal 的電腦更新到 Winky 時，會自動移除舊的 Terminal，設定保留。
+
+**下載安裝：** [Winky_x64-setup.exe](https://github.com/ctliwork/Winky/releases/latest/download/Winky_x64-setup.exe)（Windows 10／11，64 位元）
 裝好之後有新版本會自動提示，按「更新並重新啟動」即可。
 
 用 Rust 寫的 Windows 終端機：左側有檔案總覽，右側是分頁與可分割的終端機窗格。
@@ -31,7 +33,7 @@
 - **字型設定**（Ctrl+,）：從系統已安裝的等寬字型挑選（也可列出全部字型）、自訂字型清單、中文字型、字體大小、行高、字距、字重、粗體字重、介面大小，即時預覽
 - 配色：Campbell、Campbell PowerShell、One Half Dark／Light、Solarized Dark／Light、Tango Dark、Dracula、Nord
 - Ctrl+＝／－／0 或 Ctrl+滾輪縮放
-- 檔案總管右鍵「在 Terminal 中開啟」（安裝時加入，解除安裝時移除）；`Terminal.exe --dir=D:\Projects`
+- 檔案總管右鍵「在 Winky 中開啟」（安裝時加入，解除安裝時移除）；`Winky.exe --dir=D:\Projects`
 - 再次啟動時開在已開啟的視窗的新分頁
 
 ## 開發
@@ -63,13 +65,13 @@ npm run build    # 產生安裝檔：src-tauri/target/release/bundle/nsis/*.exe
 1. GitHub 的 **Actions → Release → Run workflow**（可填更新說明）
 2. 版本自動設為 `0.1.<執行編號>`，先在 Windows 上跑 Rust 測試
 3. 打包 NSIS 安裝檔，用更新私鑰簽章，發布成 GitHub Release，附上 `latest.json`
-4. 另外上傳固定檔名的 `Terminal_x64-setup.exe`，讓上面的下載連結永遠指向最新版
+4. 另外上傳固定檔名的 `Winky_x64-setup.exe`（也上傳一份改名前的 `Terminal_x64-setup.exe`，舊連結不會失效），讓上面的下載連結永遠指向最新版
 
 已安裝的 App 啟動後幾秒會讀 `releases/latest/download/latest.json`，有新版就在右下角提示；也可以在「設定 → 關於與更新」手動檢查。下載的更新會用 `tauri.conf.json` 裡的公鑰驗證簽章。
 
 **一次性設定：**
 
-- repo 的 Settings → Secrets and variables → Actions 加上 `TAURI_SIGNING_PRIVATE_KEY`：Terminal 專用的更新私鑰（`terminal.key`，用 `npx @tauri-apps/cli signer generate -w terminal.key` 產生，無密碼）。公鑰在 `src-tauri/tauri.conf.json`。私鑰不在 repo 裡，請另外備份；遺失後已安裝的版本就收不到更新
+- repo 的 Settings → Secrets and variables → Actions 加上 `TAURI_SIGNING_PRIVATE_KEY`：Winky 專用的更新私鑰（`terminal.key`，用 `npx @tauri-apps/cli signer generate -w terminal.key` 產生，無密碼）。公鑰在 `src-tauri/tauri.conf.json`。私鑰不在 repo 裡，請另外備份；遺失後已安裝的版本就收不到更新
 - 自動更新要能匿名下載 Release，所以這個 repo 要是公開的（或把 `tauri.conf.json` 的 `endpoints` 指向公開的位置）
 
 CI（`.github/workflows/ci.yml`）在每次推送時於 Windows 與 Linux 跑測試，並把 Windows 安裝檔存成 artifact 供試裝。

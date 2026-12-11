@@ -13,7 +13,7 @@ assert.ok(platforms.some((p) => typeof p.signature === 'string' && p.signature.t
 const release = JSON.parse(execFileSync('gh', ['api', `repos/${process.env.GITHUB_REPOSITORY}/releases/tags/${process.env.TAG}`], { encoding: 'utf8' }));
 assert.equal(release.draft, false, 'release is published');
 assert.equal(release.prerelease, false, 'release is stable');
-for (const name of ['Terminal_x64-setup.exe', 'latest.json']) {
+for (const name of ['Winky_x64-setup.exe', 'Terminal_x64-setup.exe', 'latest.json']) {
   assert.ok(release.assets.some((a) => a.name === name && a.state === 'uploaded' && a.size > 0), `missing asset: ${name}`);
 }
 console.log(`Verified ${release.tag_name}: installer uploaded, updater signed with matching version.`);
