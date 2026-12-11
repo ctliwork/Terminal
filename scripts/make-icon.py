@@ -33,7 +33,7 @@ TILE = (24, 24, 1000, 1000)
 RADIUS = 220
 # The face is drawn in its original 1024 grid and scaled up by K around its
 # centre, so it fills the tile and reads at taskbar size.
-K = 1.55 if SMALL else 1.32
+K = 1.38 if SMALL else 1.32
 BOLD = 1.3 if SMALL else 1.0
 FC = (500, 570)
 F = lambda x, y: ((x - FC[0]) * K + 512, (y - FC[1]) * K + 500)
@@ -64,9 +64,17 @@ mask = tile_mask()
 # The tile: a dark window; it fills the icon, as taskbar icons do.
 tile = Image.new('RGBA', (W, W), (0, 0, 0, 0))
 d = ImageDraw.Draw(tile)
-d.rounded_rectangle([U(v) for v in TILE], U(RADIUS), fill=(34, 39, 52, 255), outline=(70, 80, 104, 255), width=U(14))
+d.rounded_rectangle([U(v) for v in TILE], U(RADIUS), fill=(34, 39, 52, 255))
 tile.putalpha(ImageChops.multiply(tile.getchannel('A'), mask))
 img.alpha_composite(tile)
+# A bright cyan-to-violet rim, so the tile stands out on a dark taskbar;
+# thicker in the small drawing, where it is only a pixel or two.
+RIM = 40 if SMALL else 18
+inner = Image.new('L', (W, W), 0)
+ImageDraw.Draw(inner).rounded_rectangle([U(TILE[0] + RIM), U(TILE[1] + RIM), U(TILE[2] - RIM), U(TILE[3] - RIM)], U(RADIUS - RIM), fill=255)
+rim = diagonal((103, 232, 249), (167, 139, 250))
+rim.putalpha(ImageChops.subtract(mask, inner))
+img.alpha_composite(rim)
 
 # The prompt ">_" as a winking face: ">" is the closed (winking) eye, a
 # round open eye beside it, and "_" curls up at the end into a smirk.
