@@ -116,11 +116,5 @@ img.alpha_composite(shadow, (0, U(4 if SMALL else 12)))
 face = Image.new('RGBA', (W, W), FACE)
 face.putalpha(glyph)
 img.alpha_composite(face)
-# A catch-light in the open eye, in the tile's violet, makes the wink read.
-d = ImageDraw.Draw(img)
-(ax, ay), (bx, by) = F(672, 452), F(712, 492)
-if not SMALL:
-    d.ellipse((U(ax), U(ay), U(bx), U(by)), fill=(124, 58, 237, 255))
-
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 img.resize((1024, 1024), Image.LANCZOS).save(args[0] if args else 'app-icon.png')
