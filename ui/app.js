@@ -22,6 +22,7 @@
     fontWeight: 'normal', fontWeightBold: 'bold', uiScale: 100,
     scheme: 'campbell', cursorStyle: 'bar', cursorBlink: true, padding: 6, bottomRows: 1, gpu: true,
     profile: '', newTabDir: 'current', customDir: '', scrollback: 10000,
+    cmdNotify: true, cmdNotifySec: 10, // tell me when a long command ends
     aiOpenIn: 'split', aiNotify: true, aiFixPrompt: '請幫我找出這個錯誤的原因並修正：',
     copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
     sideWidth: 240,
@@ -215,6 +216,8 @@
       return true;
     });
     xt.onBell(() => { if (!paneSeen(pane)) attention(pane, '終端機響鈴'); });
+    // Command blocks: the shell marks its prompt and each command's end (see blocks below).
+    xt.parser.registerOscHandler(133, (d) => { shellMark(pane, d); return true; });
     xt.parser.registerOscHandler(7, (d) => {
       try {
         const u = new URL(d);
@@ -229,6 +232,7 @@
       if (!pane.alive) return;
       // Focus reports aren't typing.
       if (d !== '\x1b[I' && d !== '\x1b[O') { pane.lastInput = Date.now(); pane.inputSinceIdle = true; }
+      if (d.includes('\r')) commandEntered(pane);
       invoke('pty_write', { id: pane.id, data: d }).catch(() => {});
     });
     xt.onBinary((d) => pane.alive && invoke('pty_write', { id: pane.id, data: d }).catch(() => {}));
@@ -244,6 +248,123 @@
       .catch((err) => { pane.alive = false; xt.write(`\r\n\x1b[31m無法啟動 Shell：${err}\x1b[0m\r\n`); showEnded(pane); });
     setFocus(pane);
     if (pane.tab === active) focusTerm(pane);
+  }
+
+  // ---------- command blocks ----------
+  // As in Warp: each command and its output make a block. The shell marks
+  // them with OSC 133 (pty.rs): A where its prompt starts, B where typing
+  // starts, D;<exit code> once the command has ended. A block gets a bar in
+  // the margin (green, or red when it failed), and a failed one a button to
+  // hand it to Claude Code. Ctrl+Shift+↑/↓ go from command to command.
+  const MAX_BLOCKS = 500;
+  function shellMark(pane, d) {
+    if (pane.launcher) return; // an assistant's own screen
+    const xt = pane.xt;
+    const buf = xt.buffer.active;
+    if (buf.type !== 'normal') return;
+    const [kind, arg] = d.split(';');
+    const cur = pane.block;
+    if (kind === 'D' && cur?.ran && !cur.done) finishBlock(pane, cur, arg === undefined || arg === '' ? null : Number(arg));
+    else if (kind === 'A') {
+      if (cur?.ran && !cur.done) finishBlock(pane, cur, null); // cmd, or a shell without D
+      pane.block = { prompt: xt.registerMarker(0), input: null, x: 0, ran: false, done: false };
+    } else if (kind === 'B' && cur && !cur.ran) {
+      cur.input = xt.registerMarker(0);
+      cur.x = buf.cursorX;
+    }
+  }
+  // Text from (line, x) to the line `last`, wrapped rows joined.
+  function bufferText(xt, from, x, last) {
+    const buf = xt.buffer.active;
+    let out = '';
+    for (let i = from; i <= last; i++) {
+      const line = buf.getLine(i);
+      if (!line) break;
+      if (i > from && !line.isWrapped) out += '\n';
+      out += line.translateToString(true, i === from ? x : 0);
+    }
+    return out;
+  }
+  function commandEntered(pane) {
+    const b = pane.block;
+    if (!b || b.ran || !b.input || b.input.isDisposed) return;
+    const buf = pane.xt.buffer.active;
+    if (buf.type !== 'normal') return;
+    const end = buf.baseY + buf.cursorY;
+    const cmd = bufferText(pane.xt, b.input.line, b.x, end).replace(/\s+$/, '');
+    if (!cmd.trim()) return; // an empty line runs nothing
+    Object.assign(b, { ran: true, cmd, t0: Date.now(), cmdEnd: pane.xt.registerMarker(0) });
+  }
+  function finishBlock(pane, b, code) {
+    const xt = pane.xt;
+    const buf = xt.buffer.active;
+    b.done = true;
+    b.code = code;
+    b.ms = Date.now() - b.t0;
+    // The output ends on the line before the new prompt (or on it, when the last line had no newline).
+    b.end = xt.registerMarker(buf.cursorX > 0 ? 0 : -1);
+    (pane.blocks ||= []).push(b);
+    if (pane.blocks.length > MAX_BLOCKS) pane.blocks.shift();
+    decorateBlock(pane, b);
+    const failed = code !== null && code !== 0;
+    if (settings.cmdNotify && b.ms >= (Number(settings.cmdNotifySec) || 10) * 1000 && !(paneSeen(pane) && pane === focusPane())) {
+      attention(pane, `${failed ? `失敗（結束代碼 ${code}）` : '完成'}：${b.cmd.split('\n')[0].slice(0, 80)}（${fmtDuration(b.ms)}）`, failed ? 'attention' : 'done', true);
+    }
+  }
+  function fmtDuration(ms) {
+    const s = Math.round(ms / 1000);
+    return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小時 ${Math.floor((s % 3600) / 60)} 分`;
+  }
+  function blockOutput(pane, b, maxLines = 300) {
+    const from = b.cmdEnd.line + 1;
+    const last = b.end.line;
+    if (b.cmdEnd.isDisposed || b.end.isDisposed || last < from) return '';
+    return bufferText(pane.xt, Math.max(from, last - maxLines + 1), 0, last).replace(/\s+$/, '');
+  }
+  function decorateBlock(pane, b) {
+    const xt = pane.xt;
+    if (!b.input || b.input.isDisposed || b.end.isDisposed) return;
+    const failed = b.code !== null && b.code !== 0;
+    const lines = Math.max(1, b.end.line - b.input.line + 1);
+    const bar = xt.registerDecoration({ marker: b.input, x: 0, width: 1, height: lines, layer: 'top' });
+    bar?.onRender((el) => {
+      el.classList.add('cmd-bar', failed ? 'fail' : b.code === 0 ? 'ok' : 'unknown');
+      el.style.width = '3px';
+      el.style.left = `-${Math.max(4, Number(settings.padding) || 0) - 1}px`;
+      el.title = `${b.cmd.split('\n')[0]}\n${failed ? `結束代碼 ${b.code}` : b.code === 0 ? '成功' : ''}（${fmtDuration(b.ms)}）`;
+    });
+    if (!failed || !assistants.length) return;
+    const w = 15;
+    const fix = xt.registerDecoration({ marker: b.input, x: Math.max(0, xt.cols - w), width: w, height: 1, layer: 'top' });
+    fix?.onRender((el) => {
+      if (el.dataset.ready) return;
+      el.dataset.ready = '1';
+      el.classList.add('cmd-fix');
+      el.textContent = `${AI.claude.icon} 交給 Claude 修正`;
+      el.title = '把這個指令和它的輸出交給 Claude Code';
+      el.addEventListener('mousedown', (ev) => { ev.preventDefault(); ev.stopPropagation(); fixBlock(pane, b); });
+    });
+  }
+  function fixBlock(pane, b, launcher = 'claude') {
+    const out = blockOutput(pane, b);
+    const code = b.code !== null ? `（結束代碼 ${b.code}）` : '';
+    askToFix(`> ${b.cmd}\n${out}\n${code}`, launcher, pane);
+  }
+  // The block under a point of the terminal (for its menu).
+  function blockAt(pane, clientY) {
+    const screen = pane.host.querySelector('.xterm-screen');
+    if (!screen || !pane.blocks?.length) return null;
+    const r = screen.getBoundingClientRect();
+    const row = Math.floor((clientY - r.top) / (r.height / pane.xt.rows)) + pane.xt.buffer.active.viewportY;
+    return pane.blocks.findLast((b) => !b.input.isDisposed && b.input.line <= row && row <= b.end.line) || null;
+  }
+  function jumpBlock(pane, dir) {
+    const list = (pane?.blocks || []).filter((b) => !b.input.isDisposed);
+    if (!list.length) return;
+    const top = pane.xt.buffer.active.viewportY;
+    const target = dir < 0 ? list.findLast((b) => b.input.line < top) : list.find((b) => b.input.line > top);
+    if (target) pane.xt.scrollToLine(target.input.line);
+    else if (dir > 0) pane.xt.scrollToBottom();
   }
 
   function setGpu(pane, on) {
@@ -584,10 +705,10 @@
   }
   // Something wants the user: marks the tab, and when it isn't in view,
   // a Windows notification and a flashing taskbar button.
-  function attention(pane, message, state = 'attention') {
+  function attention(pane, message, state = 'attention', notify = settings.aiNotify) {
     if (paneSeen(pane) && pane === focusPane()) { setAi(pane, 'idle'); return; }
     setAi(pane, state);
-    if (!settings.aiNotify) return;
+    if (!notify) return;
     const who = pane.launcher ? AI[pane.launcher].name : profileOf(pane.profile).name;
     const where = pane.cwd ? baseName(pane.cwd) : '';
     invoke('notify', { title: where ? `${who} · ${where}` : who, body: message || '需要你注意' }).catch(() => {});
@@ -689,7 +810,16 @@
 
   function paneMenu(ev, pane) {
     const sel = pane.xt.hasSelection();
+    const b = blockAt(pane, ev.clientY);
+    const blockItems = b ? [
+      { label: '拷貝這個指令', run: () => copyText(b.cmd) },
+      { label: '拷貝這個指令的輸出', run: () => copyText(blockOutput(pane, b, 5000)) },
+      { label: '重新執行這個指令', disabled: !pane.alive, run: () => { sendText(pane, b.cmd.replace(/\n/g, ' ') + '\r'); focusTerm(pane); } },
+      ...assistants.map((a) => ({ label: `${AI[a.id].icon} 把指令和輸出交給 ${AI[a.id].name}`, run: () => fixBlock(pane, b, a.id) })),
+      '-',
+    ] : [];
     showMenu(ev.clientX, ev.clientY, [
+      ...blockItems,
       { label: '拷貝', key: 'Ctrl+Shift+C', disabled: !sel, run: () => copyText(pane.xt.getSelection()) },
       { label: '貼上', key: 'Ctrl+V', run: () => pasteInto(pane) },
       { label: '全選', run: () => pane.xt.selectAll() },
@@ -805,6 +935,7 @@
     else if (ev.altKey && !ev.shiftKey && !ctrl && ev.key.startsWith('Arrow') && !inField) {
       moveFocus(ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0, ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowUp' ? -1 : 0);
     }
+    else if (ctrl && ev.shiftKey && !ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !inField) jumpBlock(focusPane(), ev.key === 'ArrowUp' ? -1 : 1);
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'f') openSearch();
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'k') focusPane()?.xt.clear();
     else if (ctrl && ev.shiftKey && !ev.altKey && k === 'e') toggleSidebar();
@@ -1406,7 +1537,7 @@
       '/home/demo/Projects': [['terminal', 1], ['website', 1], ['README.md', 0]],
       '/home/demo/Projects/terminal': [['src', 1], ['Cargo.toml', 0], ['README.md', 0]],
     };
-    const prompt = (id) => `\x1b]9;9;"${lines[id].cwd}"\x1b\\\x1b[32mdemo\x1b[0m:\x1b[34m${lines[id].cwd}\x1b[0m$ `;
+    const prompt = (id, code) => `${code === undefined ? '' : `\x1b]133;D;${code}\x1b\\`}\x1b]133;A\x1b\\\x1b]9;9;"${lines[id].cwd}"\x1b\\\x1b[32mdemo\x1b[0m:\x1b[34m${lines[id].cwd}\x1b[0m$ \x1b]133;B\x1b\\`;
     return {
       listen: async (name, cb) => { (handlers[name] ||= []).push(cb); return () => {}; },
       invoke: async (cmd, a = {}) => {
@@ -1438,10 +1569,11 @@
                 }, 100);
               } else if (ch === '\r') {
                 const m = /^cd '?([^']*)'?$/.exec(l.buf.trim());
+                let code = l.buf.trim() ? 0 : undefined;
                 if (m) l.cwd = m[1];
                 else if (l.buf.trim() === 'ls') out += '\r\n' + (fake[l.cwd] || []).map((e) => e[0]).join('  ');
-                else if (l.buf.trim()) out += `\r\n${l.buf.trim()}: command not found`;
-                out += `\r\n${prompt(a.id)}`;
+                else if (l.buf.trim()) { out += `\r\n${l.buf.trim()}: command not found`; code = 127; }
+                out += `\r\n${prompt(a.id, code)}`;
                 l.buf = '';
               } else if (ch === '\x7f') { if (l.buf) { l.buf = l.buf.slice(0, -1); out += '\b \b'; } } else { l.buf += ch; out += ch; }
             }

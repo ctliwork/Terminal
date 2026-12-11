@@ -19,6 +19,9 @@
   - 把檔案或資料夾拖到終端機：貼上路徑（自動加引號；WSL 轉成 `/mnt/c/...`、Git Bash 轉成 `/c/...`）
   - 右鍵：在新分頁開啟、在分割窗格開啟、貼上路徑、拷貝路徑、在檔案總管中顯示
   - 跟隨終端機、顯示隱藏檔、重新整理、拖曳邊線調整寬度、Ctrl+Shift+E 開關
+- **指令區塊**（參考 Warp；PowerShell、命令提示字元）：每個指令和它的輸出是一個區塊，左邊細線綠色＝成功、紅色＝失敗；Ctrl+Shift+↑／↓ 在指令間跳；Shift+右鍵可拷貝指令或輸出、重新執行
+  - 失敗的指令右側有「交給 Claude 修正」，一鍵把指令、輸出和結束代碼交給 Claude Code
+  - 執行超過 10 秒（可調）的指令結束時，若視窗不在前景就發 Windows 通知並在分頁上標示
 - **彩色 `ls`／`dir`**（PowerShell）：像 Linux 一樣，資料夾藍色、程式綠色、壓縮檔紅色、圖片影片洋紅、音樂青色、捷徑連結青色（PowerShell 7.2 以上用 `$PSStyle.FileInfo`，Windows PowerShell 5.1 用自訂的格式檔）
 - **Claude Code／Codex 整合**
   - 一鍵開啟：分頁列的 ✳ 按鈕、Ctrl+Shift+A、檔案總覽右鍵「在此開 Claude Code／Codex」；預設在目前窗格右邊分割（設定 → AI 助理可改成新分頁）。助理結束後窗格留下同一資料夾的 PowerShell

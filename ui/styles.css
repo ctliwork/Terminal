@@ -217,3 +217,14 @@ button.icon.ai { color: #d97757; font-size: 1.1em; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(245, 165, 36, 0.05); } }
 code { font-family: Consolas, monospace; background: var(--hover); padding: 0 4px; border-radius: 4px; }
+
+/* Command blocks (app.js): a bar beside each command and its output. */
+.xterm .cmd-bar { background: var(--muted); opacity: 0.45; border-radius: 2px; pointer-events: auto; }
+.xterm .cmd-bar.ok { background: #3fb950; opacity: 0.7; }
+.xterm .cmd-bar.fail { background: #f85149; opacity: 0.9; }
+.xterm .cmd-fix {
+  pointer-events: auto; cursor: pointer; white-space: nowrap; text-align: center;
+  font: 12px/1 var(--ui-font); padding: 2px 6px; border-radius: 4px; box-sizing: border-box;
+  background: #3a1d1d; color: #ffb3ad; border: 1px solid #f85149; height: auto !important;
+}
+.xterm .cmd-fix:hover { background: #f85149; color: #fff; }

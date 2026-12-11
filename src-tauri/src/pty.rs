@@ -81,10 +81,23 @@ pub fn profiles() -> Vec<Profile> {
 /// before it reports the current folder (OSC 9;9, as Windows Terminal reads
 /// it), so the file sidebar can follow `cd`.
 const PS_CWD_HOOK: &str = r#"$global:__rterm_prompt = $function:prompt
+$global:__winky_hid = 0
 function global:prompt {
+  $ok = $?
+  $e = [char]27
+  # OSC 133 (as Windows Terminal, VS Code and Warp read it): D;<exit code>
+  # when a command has run, A where the prompt starts, B where input starts.
+  $done = ''
+  $last = Get-History -Count 1
+  if ($last -and $last.Id -ne $global:__winky_hid) {
+    $global:__winky_hid = $last.Id
+    $code = if ($ok) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
+    $done = "$e]133;D;$code$e\"
+  }
   $loc = $executionContext.SessionState.Path.CurrentLocation
   $out = & $global:__rterm_prompt
-  if ($loc.Provider.Name -eq 'FileSystem') { "$([char]27)]9;9;`"$($loc.ProviderPath)`"$([char]27)\" + $out } else { $out }
+  $cwd = if ($loc.Provider.Name -eq 'FileSystem') { "$e]9;9;`"$($loc.ProviderPath)`"$e\" } else { '' }
+  "$done$e]133;A$e\$cwd" + $out + "$e]133;B$e\"
 }"#;
 
 /// Colors `ls` / `dir` in PowerShell like Linux's ls (see the script).
@@ -96,7 +109,8 @@ fn ps_startup() -> String {
 }
 
 /// The same for Command Prompt, through its PROMPT variable ($e is Escape).
-const CMD_PROMPT: &str = "$e]9;9;$P$e\\$P$G";
+/// cmd knows no exit code at its prompt: D comes without one.
+const CMD_PROMPT: &str = "$e]133;D$e\\$e]133;A$e\\$e]9;9;$P$e\\$P$G$e]133;B$e\\";
 
 /// The AI coding assistants a pane can start with. Only these fixed
 /// commands are ever run: the page names one, never a command line.

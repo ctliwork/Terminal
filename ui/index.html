@@ -152,6 +152,11 @@
           <label class="row check"><input type="checkbox" id="s-sidebar">顯示左側檔案總覽</label>
           <label class="row check"><input type="checkbox" id="s-follow">檔案總覽跟隨目前終端機的資料夾</label>
           <label class="row check"><input type="checkbox" id="s-autoUpdate">啟動時自動檢查更新</label>
+          <label class="row check"><input type="checkbox" id="s-cmdNotify">指令執行較久時，完成或失敗就通知我（視窗不在前景時）</label>
+          <label class="row">「執行較久」是指超過（秒）
+            <input type="number" id="s-cmdNotifySec" min="1" max="3600" step="1">
+          </label>
+          <p class="muted">PowerShell 與命令提示字元的每個指令和它的輸出是一個區塊：左邊的細線綠色表示成功、紅色表示失敗；失敗的指令右側有「交給 Claude 修正」。Shift+右鍵（或設定成右鍵選單）點在區塊上可以拷貝指令、拷貝輸出、重新執行。</p>
           <button id="s-reset" class="danger">重設所有設定</button>
         </section>
         <section data-page="ai">
@@ -183,6 +188,7 @@
             <tr><td>貼上</td><td>Ctrl+V／Ctrl+Shift+V／右鍵</td></tr>
             <tr><td>放大／縮小／重設字體</td><td>Ctrl+＝／Ctrl+－／Ctrl+0、Ctrl+滾輪</td></tr>
             <tr><td>清除畫面</td><td>Ctrl+Shift+K</td></tr>
+            <tr><td>跳到上一個／下一個指令</td><td>Ctrl+Shift+↑／↓</td></tr>
             <tr><td>檔案總覽</td><td>Ctrl+Shift+E</td></tr>
             <tr><td>開啟 Claude Code</td><td>Ctrl+Shift+A</td></tr>
             <tr><td>在 Claude Code／Codex 中換行</td><td>Shift+Enter</td></tr>
