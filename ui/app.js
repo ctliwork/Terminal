@@ -21,7 +21,7 @@
     fontFamily: 'Cascadia Mono', fontCustom: '', allFonts: false, cjkFont: '', fontSize: 14, lineHeight: 1.2, letterSpacing: 0,
     fontWeight: 'normal', fontWeightBold: 'bold', uiScale: 100,
     scheme: 'campbell', cursorStyle: 'bar', cursorBlink: true, padding: 6, bottomRows: 1, gpu: true,
-    profile: '', newTabDir: 'current', customDir: '', startDir: '', scrollback: 10000,
+    profile: '', defaultDir: '', newTabFollow: true, scrollback: 10000, // defaultDir: '' = home
     cmdNotify: true, cmdNotifySec: 10, // tell me when a long command ends
     aiOpenIn: 'split', aiNotify: true, aiFixPrompt: '請幫我找出這個錯誤的原因並修正：',
     copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
@@ -34,6 +34,14 @@
   const KEY = 'rterm.settings.v1';
   let settings = { ...DEFAULTS };
   try { Object.assign(settings, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch {}
+  // Before 0.1.12 the start folder and the new-tab folder were two settings.
+  if ('newTabDir' in settings || 'startDir' in settings) {
+    const old = settings;
+    settings.defaultDir = String(old.startDir || (old.newTabDir === 'custom' ? old.customDir : '') || '').trim();
+    settings.newTabFollow = old.newTabDir !== 'home' && old.newTabDir !== 'custom';
+    for (const k of ['newTabDir', 'customDir', 'startDir']) delete settings[k];
+    try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch {}
+  }
   const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
   let zoom = 0; // Ctrl+= / Ctrl+-, for this window only
 
@@ -164,9 +172,10 @@
     return out;
   }
 
+  // The default startup folder (settings → Shell 與啟動); null: home.
+  const defaultDir = () => String(settings.defaultDir || '').trim().replace(/^"|"$/g, '') || null;
   function newTabDir() {
-    if (settings.newTabDir === 'home') return null;
-    if (settings.newTabDir === 'custom' && settings.customDir.trim()) return settings.customDir.trim();
+    if (!settings.newTabFollow) return defaultDir();
     return focusPane()?.cwd || side.root || null;
   }
 
@@ -566,8 +575,7 @@
     box.style.flex = pane.el.style.flex || '1 1 0';
     pane.el.replaceWith(box);
     pane.el.style.flex = '1 1 0';
-    const kind = settings.newTabDir;
-    const cwd = kind === 'home' ? null : kind === 'custom' && settings.customDir.trim() ? settings.customDir.trim() : pane.cwd || side.root || null;
+    const cwd = settings.newTabFollow ? pane.cwd || side.root || null : defaultDir();
     const other = createPane(tab, { profile: pane.profile, launcher: opts.launcher, cwd: opts.cwd || cwd });
     if (opts.queue) other.queue = opts.queue;
     const divider = h('div', 'divider');
@@ -1251,7 +1259,7 @@
         { label: '在終端機切換到此資料夾', key: '按兩下', disabled: !pane?.alive, run: () => cdHere(e.path) },
         { label: '在新分頁開啟', run: () => newTab({ cwd: e.path }) },
         ...assistants.map((a) => ({ label: `${AI[a.id].icon} 在此開 ${AI[a.id].name}`, run: () => openAssistant(a.id, { cwd: e.path }) })),
-        { label: '在向右分割的窗格開啟', disabled: !pane, run: () => { const old = settings.newTabDir; settings.newTabDir = 'custom'; const c = settings.customDir; settings.customDir = e.path; split('row'); settings.newTabDir = old; settings.customDir = c; } },
+        { label: '在向右分割的窗格開啟', disabled: !pane, run: () => split('row', pane, { cwd: e.path }) },
         '-',
       ] : [
         { label: '開啟', key: '按兩下', run: () => openFile(e.path) },
@@ -1467,8 +1475,7 @@
       const key = o.htmlFor.value.slice(2);
       o.textContent = (fmt[key] || String)(settings[key]);
     }
-    $('#s-customDir').disabled = settings.newTabDir !== 'custom';
-    $('#s-startDir-here').disabled = !focusPane()?.cwd;
+    $('#s-defaultDir-here').disabled = !focusPane()?.cwd;
   }
   async function openSettings(page) {
     hideMenu();
@@ -1531,12 +1538,12 @@
     }
   }
   $('#check-update').addEventListener('click', () => checkUpdate(true));
-  $('#s-startDir-here').addEventListener('click', () => {
+  $('#s-defaultDir-here').addEventListener('click', () => {
     const cwd = focusPane()?.cwd;
     if (!cwd) return;
-    settings.startDir = cwd;
+    settings.defaultDir = cwd;
     save();
-    $('#s-startDir').value = cwd;
+    $('#s-defaultDir').value = cwd;
   });
 
   // ---------- layouts and session ----------
@@ -1700,7 +1707,7 @@
     const start = await invoke('take_start_dir').catch(() => ({ dir: '', asked: false }));
     let dir = start.dir;
     // The folder to start in (settings → Shell 與啟動), unless one was asked for.
-    const own = String(settings.startDir || '').trim().replace(/^"|"$/g, '');
+    const own = defaultDir();
     if (!start.asked && own) {
       try { await invoke('list_dir', { path: own, showHidden: false }); dir = own; }
       catch { toast('找不到啟動資料夾', `${own}\n改用家目錄。可到「設定 → Shell 與啟動」修改。`); }
