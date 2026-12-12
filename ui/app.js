@@ -21,7 +21,7 @@
     fontFamily: 'Cascadia Mono', fontCustom: '', allFonts: false, cjkFont: '', fontSize: 14, lineHeight: 1.2, letterSpacing: 0,
     fontWeight: 'normal', fontWeightBold: 'bold', uiScale: 100,
     scheme: 'campbell', cursorStyle: 'bar', cursorBlink: true, padding: 6, bottomRows: 1, gpu: true,
-    profile: '', newTabDir: 'current', customDir: '', scrollback: 10000,
+    profile: '', newTabDir: 'current', customDir: '', startDir: '', scrollback: 10000,
     cmdNotify: true, cmdNotifySec: 10, // tell me when a long command ends
     aiOpenIn: 'split', aiNotify: true, aiFixPrompt: '請幫我找出這個錯誤的原因並修正：',
     copyOnSelect: false, rightClick: 'copypaste', confirmClose: true, sidebar: true, follow: true, showHidden: false, autoUpdate: true,
@@ -1468,6 +1468,7 @@
       o.textContent = (fmt[key] || String)(settings[key]);
     }
     $('#s-customDir').disabled = settings.newTabDir !== 'custom';
+    $('#s-startDir-here').disabled = !focusPane()?.cwd;
   }
   async function openSettings(page) {
     hideMenu();
@@ -1530,6 +1531,13 @@
     }
   }
   $('#check-update').addEventListener('click', () => checkUpdate(true));
+  $('#s-startDir-here').addEventListener('click', () => {
+    const cwd = focusPane()?.cwd;
+    if (!cwd) return;
+    settings.startDir = cwd;
+    save();
+    $('#s-startDir').value = cwd;
+  });
 
   // ---------- layouts and session ----------
   // A layout is the tabs with their splits, and each pane's shell, folder,
@@ -1690,7 +1698,13 @@
     bindSettings();
     applySettings();
     const start = await invoke('take_start_dir').catch(() => ({ dir: '', asked: false }));
-    const dir = start.dir;
+    let dir = start.dir;
+    // The folder to start in (settings → Shell 與啟動), unless one was asked for.
+    const own = String(settings.startDir || '').trim().replace(/^"|"$/g, '');
+    if (!start.asked && own) {
+      try { await invoke('list_dir', { path: own, showHidden: false }); dir = own; }
+      catch { toast('找不到啟動資料夾', `${own}\n改用家目錄。可到「設定 → Shell 與啟動」修改。`); }
+    }
     side.root = dir || '';
     nav.load().then(() => side.root && nav.reveal(side.root));
     // Last time's tabs, then (when opened from Explorer) a tab in that folder.
@@ -1723,7 +1737,9 @@
           case 'places': return { home: '/home/demo', home_label: '常用', pc: '本機', gallery: { label: '圖庫', path: 'shell:::{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}', shell: true }, network: { label: '網路', path: 'shell:::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}', shell: true }, linux: { label: 'Linux', path: '' }, distros: [{ label: 'Ubuntu', path: '/home' }], cloud: [{ label: 'OneDrive - 個人', path: '/home/demo/Documents' }], pinned: [{ label: 'Projects', path: '/home/demo/Projects', icon: 'folder' }, { label: 'Downloads', path: '/home/demo/Downloads', icon: 'download' }, { label: '資源回收筒', path: 'shell:::{645FF040-5081-101B-9F08-00AA002F954E}', shell: true }], drives: [{ label: '/', path: '/', icon: 'drive' }] };
           case 'shell_icon': return null;
           case 'parent_dir': return a.path.replace(/\/[^/]+$/, '') || '/';
-          case 'list_dir': return (fake[a.path] || []).filter((e) => a.showHidden || !e[2]).map(([name, dir, hid]) => ({ name, dir: !!dir, hidden: !!hid, path: `${a.path}/${name}`, size: 1234, modified: 1765000000 }));
+          case 'list_dir':
+            if (a.path !== '/' && !a.path.startsWith('/home')) throw new Error('找不到資料夾');
+            return (fake[a.path] || []).filter((e) => a.showHidden || !e[2]).map(([name, dir, hid]) => ({ name, dir: !!dir, hidden: !!hid, path: `${a.path}/${name}`, size: 1234, modified: 1765000000 }));
           case 'pty_resize':
             if (lines[a.id]) Object.assign(lines[a.id], { cols: a.cols, rows: a.rows });
             return null;

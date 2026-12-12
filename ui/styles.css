@@ -244,3 +244,6 @@ code { font-family: Consolas, monospace; background: var(--hover); padding: 0 4p
 .layout-pane { display: flex; flex-direction: column; align-items: stretch; gap: 3px; margin: 6px 0 0; }
 .layout-pane span { font-size: 0.9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root.glass .xterm .xterm-viewport { background-color: transparent; } /* xterm.css paints it #000 */
+
+.row .inline { display: flex; gap: 6px; }
+.row .inline input { flex: 1; min-width: 0; }

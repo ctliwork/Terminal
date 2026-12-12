@@ -138,6 +138,13 @@
           <label class="row">預設 Shell
             <select id="s-profile"></select>
           </label>
+          <label class="row">啟動時的資料夾
+            <span class="inline">
+              <input id="s-startDir" placeholder="留空＝家目錄，例如：D:\Projects" spellcheck="false">
+              <button type="button" id="s-startDir-here">使用目前終端機的資料夾</button>
+            </span>
+          </label>
+          <p class="muted">開啟 Winky 時第一個分頁的資料夾。從檔案總管「在 Winky 中開啟」時仍使用該資料夾；有還原上次的分頁時，各分頁回到原本的資料夾。</p>
           <label class="row">新分頁的資料夾
             <select id="s-newTabDir">
               <option value="current">目前終端機的資料夾</option>
